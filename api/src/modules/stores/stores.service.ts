@@ -19,6 +19,7 @@ import {
   type SiteConfig,
 } from './site-config';
 import { StoreDomainsService } from './store-domains.service';
+import { normalizeProductOverrides } from './product-overrides';
 
 /** Tienda sin relaciones pesadas: solo los ids del catálogo asignado. */
 export type StoreView = Omit<Store, 'products' | 'designs' | 'siteConfig'> & {
@@ -56,6 +57,8 @@ export interface PublicStore {
   address: string | null;
   socialLinks: Store['socialLinks'];
   currency: string;
+  /** Si los precios se muestran con decimales. */
+  showPriceDecimals: boolean;
   locale: string;
   seoTitle: string | null;
   seoDescription: string | null;
@@ -105,6 +108,14 @@ export class StoresService {
       slug,
       products: await this.resolveProducts(dto.productIds),
       designs: await this.resolveDesigns(dto.designIds),
+      allDesignsProductIds: this.onlyStoreProducts(
+        dto.allDesignsProductIds,
+        dto.productIds ?? [],
+      ),
+      productOverrides: normalizeProductOverrides(
+        dto.productOverrides,
+        dto.productIds ?? [],
+      ),
     });
     const saved = await this.storesRepository.save(store);
     return this.findOne(saved.id);
@@ -180,6 +191,24 @@ export class StoresService {
       // ya no están publicados en la tienda.
       store.designs = await this.resolveDesigns(
         await this.designIdsOfProducts(id, dto.productIds),
+      );
+    }
+    // "Todos los diseños" solo aplica a productos publicados en la tienda.
+    if (dto.allDesignsProductIds !== undefined || dto.productIds !== undefined) {
+      const productIds =
+        dto.productIds ?? (await this.productIdsOf(id));
+      store.allDesignsProductIds = this.onlyStoreProducts(
+        dto.allDesignsProductIds ?? store.allDesignsProductIds ?? [],
+        productIds,
+      );
+    }
+    // Ajustes de productos: solo de productos publicados en la tienda.
+    if (dto.productOverrides !== undefined || dto.productIds !== undefined) {
+      const productIds =
+        dto.productIds ?? (await this.productIdsOf(id));
+      store.productOverrides = normalizeProductOverrides(
+        dto.productOverrides ?? store.productOverrides ?? {},
+        productIds,
       );
     }
     await this.storesRepository.save(store);
@@ -310,13 +339,23 @@ export class StoresService {
    * producto base también está publicado en la misma tienda.
    */
   async getVisibleDesignIds(storeId: string): Promise<string[]> {
+    // Diseños elegidos uno a uno + todos los diseños de los productos con
+    // "todos los diseños" activo (incluye los creados después). Siempre
+    // limitado a productos publicados en la tienda.
     const rows: { design_id: string }[] = await this.dataSource.query(
       `SELECT sd.design_id
          FROM store_designs sd
          JOIN designs d ON d.id = sd.design_id
          JOIN store_products sp
            ON sp.store_id = sd.store_id AND sp.product_id = d.product_id
-        WHERE sd.store_id = $1`,
+        WHERE sd.store_id = $1
+       UNION
+       SELECT d.id AS design_id
+         FROM stores s
+         JOIN store_products sp ON sp.store_id = s.id
+         JOIN designs d ON d.product_id = sp.product_id
+        WHERE s.id = $1
+          AND s.all_designs_product_ids ? sp.product_id::text`,
       [storeId],
     );
     return rows.map((r) => r.design_id);
@@ -338,6 +377,7 @@ export class StoresService {
       address: store.address,
       socialLinks: store.socialLinks,
       currency: store.currency,
+      showPriceDecimals: store.showPriceDecimals,
       locale: store.locale,
       seoTitle: store.seoTitle,
       seoDescription: store.seoDescription,
@@ -407,6 +447,9 @@ export class StoresService {
       out.customDesignerEnabled = dto.customDesignerEnabled;
     }
     if (dto.currency !== undefined) out.currency = dto.currency.toUpperCase();
+    if (dto.showPriceDecimals !== undefined) {
+      out.showPriceDecimals = dto.showPriceDecimals;
+    }
     if (dto.locale !== undefined) out.locale = dto.locale.trim();
     if (dto.socialLinks !== undefined) {
       // Se reemplaza completo; se descartan los vacíos.
@@ -443,6 +486,24 @@ export class StoresService {
       throw new BadRequestException('Algún producto no existe');
     }
     return found;
+  }
+
+  /** Filtra `ids` a los que están en `productIds` (sin duplicados). */
+  private onlyStoreProducts(
+    ids: string[] | undefined,
+    productIds: string[],
+  ): string[] {
+    const allowed = new Set(productIds);
+    return [...new Set(ids ?? [])].filter((id) => allowed.has(id));
+  }
+
+  /** Ids de los productos publicados en la tienda. */
+  private async productIdsOf(storeId: string): Promise<string[]> {
+    const rows: { product_id: string }[] = await this.dataSource.query(
+      `SELECT product_id FROM store_products WHERE store_id = $1`,
+      [storeId],
+    );
+    return rows.map((r) => r.product_id);
   }
 
   /** Ids de los diseños de la tienda cuyo producto está en `productIds`. */

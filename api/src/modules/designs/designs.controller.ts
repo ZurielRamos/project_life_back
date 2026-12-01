@@ -25,7 +25,10 @@ import {
   type PreviewResult,
   type RenderSvgResult,
 } from './designs.service';
+import { ColorRankingService } from './colors/color-ranking.service';
+import type { RankedColor } from './colors/effective-colors';
 import { GenerateDesignDto } from './dto/generate-design.dto';
+import { RankColorsDto } from './dto/rank-colors.dto';
 import { PreviewDesignDto } from './dto/preview-design.dto';
 import { RegenerateSeoDto } from './dto/regenerate-seo.dto';
 import { RenderSvgDto } from './dto/render-svg.dto';
@@ -36,7 +39,10 @@ import { Design } from './entities/design.entity';
 
 @Controller('designs')
 export class DesignsController {
-  constructor(private readonly designsService: DesignsService) {}
+  constructor(
+    private readonly designsService: DesignsService,
+    private readonly colorRanking: ColorRankingService,
+  ) {}
 
   /**
    * Vista previa EFÍMERA: renderiza el primer color del área + SEO, sin
@@ -98,6 +104,18 @@ export class DesignsController {
   @RequirePermissions(Permissions.DesignsDelete)
   async remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
     await this.designsService.remove(id);
+  }
+
+  /**
+   * Colores de cada producto ordenados de mejor a peor para la imagen,
+   * marcando los de contraste demasiado bajo.
+   */
+  @Post('color-ranking')
+  @RequirePermissions(Permissions.DesignsCreate)
+  rankColors(
+    @Body() dto: RankColorsDto,
+  ): Promise<Record<string, RankedColor[]>> {
+    return this.colorRanking.rankForProducts(dto.imageUrl, dto.productIds);
   }
 
   /** Sube una imagen de diseño a Cloudinary (devuelve url y publicId). */

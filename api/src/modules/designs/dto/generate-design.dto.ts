@@ -74,6 +74,15 @@ export class CompatibleTargetDto {
   productId: string;
 
   /**
+   * Área de impresión del producto destino que recibe el área principal.
+   * Debe estar vinculada (compatibilidad) con el área principal del origen.
+   * Si se omite se usa el primer vínculo por orden de áreas del destino.
+   */
+  @IsOptional()
+  @IsUUID('4')
+  printAreaId?: string;
+
+  /**
    * Colores (ids del producto destino) a generar, EN ORDEN. Si se omite se
    * emparejan por nombre/hex con los del producto base; vacío = sin color.
    */

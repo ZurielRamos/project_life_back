@@ -567,7 +567,7 @@ export interface GenerateDesignPayload {
   /** Área de impresión principal (id de PrintArea); sus renders van primero. */
   mainPrintAreaId?: string
   /** Otros productos (compatibles) para los que crear el mismo diseño. */
-  compatibleProducts?: { productId: string; colorIds: string[] }[]
+  compatibleProducts?: CompatibleTargetPayload[]
   /** Si el diseño tiene copyright. */
   hasCopyright: boolean
   /** Colores (ids del producto) a generar, en orden. */
@@ -718,6 +718,26 @@ export interface StoreSocialLinks {
   whatsapp?: string
 }
 
+/** Ajuste de una talla en una tienda (clave = id de la talla). */
+export interface SizeOverride {
+  /** true = la talla no se ofrece en esta tienda. */
+  hidden?: boolean
+  label?: string
+  priceCents?: number
+}
+
+/** Datos de un producto que cambian solo en una tienda (ausente = catálogo). */
+export interface ProductOverride {
+  priceCents?: number
+  description?: string
+  brand?: string
+  composition?: string
+  careInstructions?: string
+  sizes?: Record<string, SizeOverride>
+}
+
+export type ProductOverrides = Record<string, ProductOverride>
+
 /** Campos comunes de una tienda. */
 interface StoreBase {
   id: string
@@ -739,6 +759,8 @@ interface StoreBase {
   address: string | null
   socialLinks: StoreSocialLinks
   currency: string
+  /** Muestra los precios con decimales en la tienda. */
+  showPriceDecimals?: boolean
   locale: string
   seoTitle: string | null
   seoDescription: string | null
@@ -760,6 +782,10 @@ export interface StoreSummary extends StoreBase {
 export interface Store extends StoreBase {
   productIds: string[]
   designIds: string[]
+  /** Productos que publican TODOS sus diseños (también los futuros). */
+  allDesignsProductIds?: string[]
+  /** Ajustes de productos solo para esta tienda (productId -> ajustes). */
+  productOverrides?: ProductOverrides
   /** Configuración del sitio web, ya resuelta con los valores por defecto. */
   siteConfig: SiteConfig
 }
@@ -791,11 +817,14 @@ export interface UpdateStorePayload {
   address?: string
   socialLinks?: StoreSocialLinks
   currency?: string
+  showPriceDecimals?: boolean
   locale?: string
   seoTitle?: string
   seoDescription?: string
   productIds?: string[]
   designIds?: string[]
+  allDesignsProductIds?: string[]
+  productOverrides?: ProductOverrides
   /** Secciones del sitio a actualizar; cada una reemplaza a la anterior. */
   siteConfig?: Partial<SiteConfig>
 }
@@ -992,6 +1021,8 @@ export interface FeaturedSection extends HomeSectionBase {
   image: "1" | "2" | "3" | "random"
   /** En aleatoria, posición excluida (0 = ninguna). */
   randomExclude: 0 | 1 | 2 | 3
+  /** Velocidad del movimiento automático en escritorio ("off" = quieto). */
+  speed: "off" | "slow" | "normal" | "fast"
   ctaLabel: string
   ctaUrl: string
 }
@@ -1096,4 +1127,141 @@ export interface UpdateNotificationsPayload {
 export interface NotificationTestResult {
   ok: true
   message: string
+}
+
+/** Producto compatible al que replicar un diseño. */
+export interface CompatibleTargetPayload {
+  productId: string
+  /** Área del destino que recibe el área principal (si se omite, la primera vinculada). */
+  printAreaId?: string
+  colorIds: string[]
+}
+
+// ---------------------------------------------------------------------------
+// Carga masiva de diseños (zip)
+// ---------------------------------------------------------------------------
+
+export type DesignImportStatus =
+  | "uploading"
+  | "extracting"
+  | "review"
+  | "generating"
+  | "completed"
+  | "failed"
+
+export type DesignImportItemStatus =
+  | "pending"
+  | "ready"
+  | "error"
+  | "queued"
+  | "done"
+  | "failed"
+
+export interface DesignImportItem {
+  id: string
+  position: number
+  fileName: string
+  hint: string | null
+  status: DesignImportItemStatus
+  included: boolean
+  /** Copyright propio; null = el de la carga. */
+  hasCopyright: boolean | null
+  imageUrl: string | null
+  imagePublicId: string | null
+  svgUrl: string | null
+  width: number | null
+  height: number | null
+  bytes: number | null
+  duplicateOfItemId: string | null
+  duplicateOfDesignId: string | null
+  duplicateOfDesignCode: string | null
+  designIds: string[]
+  /** Colores recomendados por producto (id -> de mejor a peor). */
+  colorRanking: Record<string, RankedColor[]> | null
+  /** Colores elegidos a mano por producto. */
+  colorOverrides: Record<string, ColorOverride> | null
+  errorMessage: string | null
+}
+
+export interface DesignImportTemplate {
+  smartObjectUuid: string
+  xPx: number
+  yPx: number
+  widthPx: number
+  heightPx: number
+  rotation?: number
+  areaWidthPx: number
+  areaHeightPx: number
+}
+
+export interface DesignImportSettings {
+  productId: string
+  mainPrintAreaId: string | null
+  hasCopyright: boolean
+  colorIds: string[]
+  compatibleProducts: CompatibleTargetPayload[]
+  template: DesignImportTemplate
+}
+
+export interface DesignImportCounts {
+  total: number
+  pending: number
+  ready: number
+  error: number
+  duplicates: number
+  included: number
+  queued: number
+  done: number
+  failed: number
+  rankPending: number
+}
+
+export interface DesignImport {
+  id: string
+  status: DesignImportStatus
+  fileName: string
+  fileSize: number
+  totalChunks: number
+  chunkSize: number
+  receivedChunks: number[]
+  ignoredFiles: string[]
+  settings: DesignImportSettings | null
+  rankingProductIds: string[]
+  ranking: boolean
+  errorMessage: string | null
+  createdAt: string
+  updatedAt: string
+  counts: DesignImportCounts
+  items?: DesignImportItem[]
+}
+
+export interface DesignImportConfig {
+  maxFileBytes: number
+  maxZipBytes: number
+  maxImages: number
+  chunkSize: number
+}
+
+export interface StartDesignImportPayload {
+  productId: string
+  mainPrintAreaId?: string
+  hasCopyright: boolean
+  colorIds: string[]
+  compatibleProducts: CompatibleTargetPayload[]
+  template: DesignImportTemplate
+}
+
+/** Un color de prenda en el orden recomendado para un diseño. */
+export interface RankedColor {
+  colorId: string
+  /** 0..100 (null si no se pudo analizar la imagen). */
+  score: number | null
+  /** Contraste demasiado bajo: no se genera su render. */
+  lowContrast: boolean
+}
+
+/** Orden y colores activos elegidos a mano para un producto. */
+export interface ColorOverride {
+  order: string[]
+  active: string[]
 }

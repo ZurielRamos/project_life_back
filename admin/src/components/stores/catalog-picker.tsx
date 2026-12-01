@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { Check, Search } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -12,6 +12,11 @@ export interface CatalogItem {
   imageUrl?: string | null
   /** Si es true, no se puede seleccionar (p. ej. diseño no listo). */
   disabled?: boolean
+  /**
+   * Seleccionado de forma automática (p. ej. su producto publica todos sus
+   * diseños): se muestra marcado y no se puede desmarcar.
+   */
+  locked?: boolean
 }
 
 interface CatalogPickerProps {
@@ -19,6 +24,8 @@ interface CatalogPickerProps {
   selectedIds: string[]
   onChange: (ids: string[]) => void
   emptyMessage: string
+  /** Contenido extra bajo cada elemento (fuera del botón de selección). */
+  renderExtra?: (item: CatalogItem, selected: boolean) => ReactNode
 }
 
 /**
@@ -30,6 +37,7 @@ export function CatalogPicker({
   selectedIds,
   onChange,
   emptyMessage,
+  renderExtra,
 }: CatalogPickerProps) {
   const [query, setQuery] = useState("")
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
@@ -42,7 +50,7 @@ export function CatalogPicker({
     )
   }, [items, query])
 
-  const selectable = filtered.filter((i) => !i.disabled)
+  const selectable = filtered.filter((i) => !i.disabled && !i.locked)
   const allSelected =
     selectable.length > 0 && selectable.every((i) => selected.has(i.id))
 
@@ -87,26 +95,44 @@ export function CatalogPicker({
           {allSelected ? "Quitar visibles" : "Seleccionar visibles"}
         </button>
         <span className="text-xs text-neutral-500">
-          {selectedIds.length} seleccionados
+          {
+            new Set([
+              ...selectedIds,
+              ...items.filter((i) => i.locked).map((i) => i.id),
+            ]).size
+          }{" "}
+          seleccionados
         </span>
       </div>
 
       <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {filtered.map((item) => {
-          const isSelected = selected.has(item.id)
+          const isSelected = item.locked || selected.has(item.id)
+          const extra = renderExtra?.(item, isSelected)
           return (
-            <li key={item.id}>
+            <li
+              key={item.id}
+              className={cn(
+                extra &&
+                  "flex flex-col overflow-hidden rounded-xl border bg-white",
+                extra && isSelected && "border-neutral-900 ring-1 ring-neutral-900"
+              )}
+            >
               <button
                 type="button"
                 role="checkbox"
                 aria-checked={isSelected}
-                disabled={item.disabled && !isSelected}
+                aria-disabled={item.locked || undefined}
+                disabled={(item.disabled && !isSelected) || item.locked}
                 onClick={() => toggle(item.id)}
                 className={cn(
-                  "flex w-full items-center gap-3 rounded-xl border bg-white p-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                  isSelected
-                    ? "border-neutral-900 ring-1 ring-neutral-900"
-                    : "hover:border-neutral-400"
+                  "flex w-full items-center gap-3 bg-white p-2.5 text-left transition-colors disabled:cursor-not-allowed",
+                  extra ? "rounded-none" : "rounded-xl border",
+                  !item.locked && "disabled:opacity-50",
+                  !extra &&
+                    (isSelected
+                      ? "border-neutral-900 ring-1 ring-neutral-900"
+                      : "hover:border-neutral-400")
                 )}
               >
                 {item.imageUrl ? (
@@ -139,6 +165,7 @@ export function CatalogPicker({
                   {isSelected && <Check className="size-3.5" />}
                 </span>
               </button>
+              {extra}
             </li>
           )
         })}

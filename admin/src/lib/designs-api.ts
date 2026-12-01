@@ -8,6 +8,7 @@ import type {
   GenerateDesignPayload,
   PreviewDesignPayload,
   PreviewResult,
+  RankedColor,
   RenderSvgPayload,
   RenderSvgResult,
   SetPlacementsPayload,
@@ -32,6 +33,20 @@ export function updateDesign(
 
 export function deleteDesign(id: string): Promise<void> {
   return apiFetch<void>(`/designs/${id}`, { method: "DELETE" })
+}
+
+/**
+ * Colores de cada producto ordenados de mejor a peor para una imagen, con
+ * los de contraste demasiado bajo marcados.
+ */
+export function rankDesignColors(
+  imageUrl: string,
+  productIds: string[]
+): Promise<Record<string, RankedColor[]>> {
+  return apiFetch<Record<string, RankedColor[]>>("/designs/color-ranking", {
+    method: "POST",
+    body: { imageUrl, productIds },
+  })
 }
 
 /** Sube una imagen (data URI) a Cloudinary vía la API. */

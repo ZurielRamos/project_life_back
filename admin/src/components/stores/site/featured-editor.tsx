@@ -729,6 +729,18 @@ export function FeaturedFields({
             />
           )}
         </div>
+        <Segmented
+          label="Velocidad del movimiento (computadora)"
+          value={section.speed ?? "normal"}
+          onChange={(speed) => set({ speed })}
+          options={[
+            { value: "off", label: "Quieto" },
+            { value: "slow", label: "Lenta" },
+            { value: "normal", label: "Normal" },
+            { value: "fast", label: "Rápida" },
+          ]}
+          hint="En computadora la fila avanza sola sin fin y se detiene al pasar el mouse. «Quieto» la deja fija y el cliente la desplaza a mano. Solo se mueve si hay más productos que los que caben en una fila; en el celular siempre se desliza a mano."
+        />
         <ResultsPreview section={section} />
       </Step>
 

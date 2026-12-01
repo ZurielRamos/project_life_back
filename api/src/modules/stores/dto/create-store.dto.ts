@@ -43,6 +43,7 @@ export class CreateStoreDto {
   @IsOptional() @IsBoolean() isActive?: boolean;
 
   @IsOptional() @IsBoolean() customDesignerEnabled?: boolean;
+  @IsOptional() @IsBoolean() showPriceDecimals?: boolean;
 
   @IsOptional() @IsString() @MaxLength(120) title?: string;
   @IsOptional() @IsString() @MaxLength(200) tagline?: string;
@@ -95,6 +96,24 @@ export class CreateStoreDto {
   @ArrayUnique()
   @IsUUID('4', { each: true })
   designIds?: string[];
+
+  /**
+   * Productos (de `productIds`) que publican todos sus diseños, incluidos
+   * los que se creen después.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  allDesignsProductIds?: string[];
+
+  /**
+   * Ajustes de productos para esta tienda (productId -> ajustes). Reemplaza a
+   * los anteriores; se valida y normaliza en el servicio (product-overrides.ts).
+   */
+  @IsOptional()
+  @IsObject()
+  productOverrides?: Record<string, unknown>;
 
   /**
    * Secciones de la configuración del sitio a actualizar (cada una reemplaza a

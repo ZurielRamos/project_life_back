@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 import { Design } from '../../designs/entities/design.entity';
 import { Product } from '../../products/entities/product.entity';
+import type { ProductOverrides } from '../product-overrides';
 
 /** Redes sociales de la tienda (todas opcionales). */
 export interface StoreSocialLinks {
@@ -91,6 +92,10 @@ export class Store {
   @Column({ default: 'USD' })
   currency: string;
 
+  /** Muestra los precios con decimales (p. ej. "USD 19,90"); por defecto sin. */
+  @Column({ name: 'show_price_decimals', default: false })
+  showPriceDecimals: boolean;
+
   @Column({ default: 'es' })
   locale: string;
 
@@ -129,6 +134,29 @@ export class Store {
     inverseJoinColumn: { name: 'product_id', referencedColumnName: 'id' },
   })
   products: Product[];
+
+  /**
+   * Productos de la tienda que publican TODOS sus diseños: los diseños
+   * nuevos de estos productos aparecen en la tienda sin seleccionarlos uno
+   * a uno. Siempre es un subconjunto de `products`.
+   */
+  @Column({
+    name: 'all_designs_product_ids',
+    type: 'jsonb',
+    default: () => "'[]'",
+  })
+  allDesignsProductIds: string[];
+
+  /**
+   * Ajustes de los productos solo para esta tienda (precio, descripción,
+   * tallas…). Ver product-overrides.ts. Claves = ids de `products`.
+   */
+  @Column({
+    name: 'product_overrides',
+    type: 'jsonb',
+    default: () => "'{}'",
+  })
+  productOverrides: ProductOverrides;
 
   @ManyToMany(() => Design)
   @JoinTable({

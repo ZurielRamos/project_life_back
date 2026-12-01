@@ -60,6 +60,20 @@ interface DesignSource {
 /** Color objetivo de un render (null = sin color). */
 type ColorTarget = { id: string; name: string; hex: string } | null;
 
+/** Opciones internas de generación (no expuestas por HTTP). */
+export interface GenerateOptions {
+  seoHints?: string | null;
+  imageHash?: string | null;
+  dryRun?: boolean;
+}
+
+/** Diseño existente que ya usa una imagen (por hash). */
+export interface DesignByHash {
+  designId: string;
+  code: string | null;
+  name: string;
+}
+
 /** Diseño ya validado y listo para persistir (uno por producto). */
 interface DesignDraft {
   productId: string;
@@ -139,6 +153,22 @@ export class DesignsService implements OnModuleInit {
    * plano (worker con concurrencia 1).
    */
   async generate(dto: GenerateDesignDto): Promise<Design> {
+    const created = await this.generateMany(dto);
+    return this.findOne(created[0].id);
+  }
+
+  /**
+   * Igual que `generate`, pero devuelve TODOS los diseños creados (el del
+   * producto base y uno por producto compatible). Opciones internas (no
+   * expuestas por HTTP):
+   *  - seoHints: referencias para la IA al generar el SEO.
+   *  - imageHash: SHA-256 de la imagen (detección de repetidos).
+   *  - dryRun: solo valida y construye los borradores; no guarda nada.
+   */
+  async generateMany(
+    dto: GenerateDesignDto,
+    options: GenerateOptions = {},
+  ): Promise<Design[]> {
     const product = await this.productsRepository.findOne({
       where: { id: dto.productId },
       relations: {
@@ -232,15 +262,24 @@ export class DesignsService implements OnModuleInit {
           { sources, mainPrintAreaId, placements: dto.placements, colorTargets },
           target.productId,
           target.colorIds,
+          target.printAreaId,
         ),
       );
     }
 
+    // Comprueba que cada borrador tenga renders planificados (lanza si no).
+    for (const draft of drafts) this.planRenders(draft);
+    if (options.dryRun) return [];
+
     const created: Design[] = [];
     for (const draft of drafts) {
-      created.push(await this.persistDraft(draft, dto.hasCopyright));
+      created.push(await this.persistDraft(draft, dto.hasCopyright, options));
     }
-    return this.findOne(created[0].id);
+    // Hash de las imágenes que no lo traen (editor), en segundo plano.
+    if (!options.imageHash) {
+      void this.backfillImageHashes().catch(() => undefined);
+    }
+    return created;
   }
 
   /**
@@ -253,7 +292,50 @@ export class DesignsService implements OnModuleInit {
   private async persistDraft(
     draft: DesignDraft,
     hasCopyright: boolean,
+    options: GenerateOptions = {},
   ): Promise<Design> {
+    const plannedRenders = this.planRenders(draft);
+
+    const design = this.designsRepository.create({
+      name: 'Generando…',
+      productId: draft.productId,
+      mainPrintAreaId: draft.mainPrintAreaId,
+      hasCopyright,
+      seoHints: options.seoHints ?? null,
+      code: await this.generateUniqueCode(),
+      status: 'generating',
+      placements: draft.placements.map((p, i) =>
+        this.placementsRepository.create({
+          printAreaId: p.printAreaId,
+          imageUrl: p.imageUrl,
+          imagePublicId: p.imagePublicId ?? null,
+          imageHash: options.imageHash ?? null,
+          svgUrl: p.svgUrl ?? null,
+          fieldValues: p.fieldValues ?? null,
+          xMm: p.xMm,
+          yMm: p.yMm,
+          widthMm: p.widthMm,
+          heightMm: p.heightMm,
+          rotation: p.rotation ?? 0,
+          authorAreaWidthPx: p.authorAreaWidthPx ?? null,
+          authorAreaHeightPx: p.authorAreaHeightPx ?? null,
+          zIndex: p.zIndex ?? i,
+        }),
+      ),
+      renders: plannedRenders.map((r) => this.rendersRepository.create(r)),
+    });
+    const saved = await this.designsRepository.save(design);
+
+    await this.enqueueRenders(saved.id);
+    return saved;
+  }
+
+  /**
+   * Planifica los renders de un borrador: por cada área con imágenes, uno
+   * por mockup de su sesión fuente × color, con el área principal primero.
+   * Lanza si no queda ningún render.
+   */
+  private planRenders(draft: DesignDraft): Partial<DesignRender>[] {
     const ordered = [...draft.sources].sort(
       (a, b) =>
         Number(b.printAreaId === draft.mainPrintAreaId) -
@@ -291,37 +373,7 @@ export class DesignsService implements OnModuleInit {
         'No hay mockups para renderizar las áreas con imágenes',
       );
     }
-
-    const design = this.designsRepository.create({
-      name: 'Generando…',
-      productId: draft.productId,
-      mainPrintAreaId: draft.mainPrintAreaId,
-      hasCopyright,
-      code: await this.generateUniqueCode(),
-      status: 'generating',
-      placements: draft.placements.map((p, i) =>
-        this.placementsRepository.create({
-          printAreaId: p.printAreaId,
-          imageUrl: p.imageUrl,
-          imagePublicId: p.imagePublicId ?? null,
-          svgUrl: p.svgUrl ?? null,
-          fieldValues: p.fieldValues ?? null,
-          xMm: p.xMm,
-          yMm: p.yMm,
-          widthMm: p.widthMm,
-          heightMm: p.heightMm,
-          rotation: p.rotation ?? 0,
-          authorAreaWidthPx: p.authorAreaWidthPx ?? null,
-          authorAreaHeightPx: p.authorAreaHeightPx ?? null,
-          zIndex: p.zIndex ?? i,
-        }),
-      ),
-      renders: plannedRenders.map((r) => this.rendersRepository.create(r)),
-    });
-    const saved = await this.designsRepository.save(design);
-
-    await this.enqueueRenders(saved.id);
-    return saved;
+    return plannedRenders;
   }
 
   /**
@@ -340,6 +392,7 @@ export class DesignsService implements OnModuleInit {
     },
     targetProductId: string,
     colorIds?: string[],
+    targetPrintAreaId?: string,
   ): Promise<DesignDraft> {
     const target = await this.productsRepository.findOne({
       where: { id: targetProductId },
@@ -376,6 +429,21 @@ export class DesignsService implements OnModuleInit {
       if (!areaMap.has(link.printAreaId)) {
         areaMap.set(link.printAreaId, link.compatiblePrintAreaId);
       }
+    }
+    // Área del destino elegida explícitamente para el área principal.
+    if (targetPrintAreaId) {
+      const linked = links.some(
+        (l) =>
+          l.printAreaId === origin.mainPrintAreaId &&
+          l.compatiblePrintAreaId === targetPrintAreaId &&
+          l.compatiblePrintArea.productId === target.id,
+      );
+      if (!linked) {
+        throw new BadRequestException(
+          `El área elegida de "${target.name}" no es compatible con el área principal`,
+        );
+      }
+      areaMap.set(origin.mainPrintAreaId, targetPrintAreaId);
     }
 
     const targetSources = this.resolveSources(target);
@@ -799,6 +867,83 @@ export class DesignsService implements OnModuleInit {
     } catch (err) {
       this.logger.error('Error en backfill de códigos de diseño', err as Error);
     }
+    // Hash de imágenes de diseños existentes, sin bloquear el arranque.
+    void this.backfillImageHashes().catch((err) =>
+      this.logger.warn(
+        `Backfill de hashes de imagen: ${(err as Error).message}`,
+      ),
+    );
+  }
+
+  private hashingImages = false;
+
+  /**
+   * Calcula el SHA-256 de las imágenes de colocaciones que aún no lo tienen
+   * (descargándolas de Cloudinary). Permite detectar repetidos contra
+   * diseños previos. Best-effort: si una descarga falla, se reintenta en la
+   * siguiente pasada. Evita ejecuciones simultáneas.
+   */
+  async backfillImageHashes(): Promise<void> {
+    if (this.hashingImages) return;
+    this.hashingImages = true;
+    try {
+      const { createHash } = await import('node:crypto');
+      const pending = await this.placementsRepository.find({
+        where: { imageHash: IsNull() },
+        select: { id: true, imageUrl: true },
+      });
+      // Una descarga por URL (los compatibles comparten imagen).
+      const byUrl = new Map<string, string[]>();
+      for (const p of pending) {
+        byUrl.set(p.imageUrl, [...(byUrl.get(p.imageUrl) ?? []), p.id]);
+      }
+      let hashed = 0;
+      await this.mapInBatches([...byUrl.entries()], 4, async ([url, ids]) => {
+        const buffer = await this.fetchBuffer(url);
+        if (!buffer) return null;
+        const hash = createHash('sha256').update(buffer).digest('hex');
+        await this.placementsRepository.update(
+          { id: In(ids) },
+          { imageHash: hash },
+        );
+        hashed += ids.length;
+        return null;
+      });
+      if (hashed > 0) {
+        this.logger.log(`Hash de imagen calculado en ${hashed} colocación(es)`);
+      }
+    } finally {
+      this.hashingImages = false;
+    }
+  }
+
+  /** Diseños que ya usan alguna de las imágenes dadas (por hash). */
+  async findDesignsByImageHashes(
+    hashes: string[],
+  ): Promise<Map<string, DesignByHash>> {
+    const result = new Map<string, DesignByHash>();
+    if (hashes.length === 0) return result;
+    const rows: {
+      image_hash: string;
+      design_id: string;
+      code: string | null;
+      name: string;
+    }[] = await this.dataSource.query(
+      `SELECT DISTINCT ON (p.image_hash) p.image_hash, d.id AS design_id, d.code, d.name
+         FROM design_placements p
+         JOIN designs d ON d.id = p.design_id
+        WHERE p.image_hash = ANY($1)
+        ORDER BY p.image_hash, d.created_at ASC`,
+      [hashes],
+    );
+    for (const row of rows) {
+      result.set(row.image_hash, {
+        designId: row.design_id,
+        code: row.code,
+        name: row.name,
+      });
+    }
+    return result;
   }
 
   /**
@@ -1348,6 +1493,7 @@ export class DesignsService implements OnModuleInit {
       await this.generateAndSaveSeo(
         design,
         done.map((r) => r.imageUrl!).filter(Boolean),
+        design.seoHints,
       );
     }
 

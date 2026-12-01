@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom"
 import {
   AlertCircle,
   CheckCircle2,
+  FileArchive,
   Loader2,
   Palette,
   Pencil,
@@ -89,10 +90,19 @@ export function DesignsPage() {
         title="Diseños"
         description="Crea diseños colocando imágenes en las áreas de impresión de un producto."
         actions={
-          <Button onClick={() => navigate("/designs/new")}>
-            <Plus className="size-4" />
-            Nuevo diseño
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              onClick={() => navigate("/designs/bulk")}
+            >
+              <FileArchive className="size-4" />
+              Carga masiva
+            </Button>
+            <Button onClick={() => navigate("/designs/new")}>
+              <Plus className="size-4" />
+              Nuevo diseño
+            </Button>
+          </>
         }
       />
 

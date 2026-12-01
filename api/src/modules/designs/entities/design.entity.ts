@@ -72,6 +72,13 @@ export class Design {
   @Column({ name: 'has_copyright', type: 'boolean', default: false })
   hasCopyright: boolean;
 
+  /**
+   * Referencias para la IA al generar el SEO (p. ej. el nombre del archivo
+   * en la carga masiva). Se reutilizan al regenerar. Null si no hay.
+   */
+  @Column({ name: 'seo_hints', type: 'text', nullable: true })
+  seoHints: string | null;
+
   /** Colocaciones de imagen, una (o varias) por área de impresión. */
   @OneToMany(() => DesignPlacement, (p) => p.design, {
     cascade: true,

@@ -122,6 +122,59 @@ export class AiService {
     };
   }
 
+  /**
+   * Ordena colores de prenda de mejor a peor para un diseño, mirando la
+   * imagen. Recibe el contraste ya calculado como apoyo. Devuelve los ids
+   * en orden (puede omitir o inventar ids: el llamador lo valida).
+   */
+  async rankGarmentColors(input: {
+    imageUrl: string;
+    productName: string;
+    colors: { id: string; name: string; hex: string; contrast: number }[];
+  }): Promise<string[]> {
+    const model =
+      this.configService.get<string>('OPENROUTER_TEXT_MODEL') ??
+      'google/gemini-2.5-flash';
+    const list = input.colors
+      .map(
+        (c) =>
+          `- id: ${c.id} | ${c.name} | ${c.hex} | contraste calculado: ${c.contrast}/100`,
+      )
+      .join('\n');
+    const instructions = [
+      `La imagen es un diseño que se estampará sobre "${input.productName}".`,
+      'Ordena TODOS los colores de prenda de la lista, del que mejor le queda al diseño al que peor.',
+      'Prioriza que el diseño se vea y se lea bien (contraste), y después la armonía de colores y el atractivo comercial.',
+      'El "contraste calculado" mide cuánto del diseño se distingue sobre ese color; úsalo como apoyo.',
+      'Colores disponibles:',
+      list,
+      'Responde SOLO con JSON: {"order": ["id1", "id2", ...]} usando exactamente los ids dados.',
+    ].join('\n');
+    const raw = await this.chatCompletion({
+      model,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Eres un diseñador experto en estampado textil. Respondes ÚNICAMENTE con JSON válido.',
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: instructions },
+            { type: 'image_url', image_url: { url: input.imageUrl } },
+          ],
+        },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.2,
+    });
+    const parsed = this.parseJson(raw);
+    return Array.isArray(parsed.order)
+      ? parsed.order.map((id: unknown) => String(id))
+      : [];
+  }
+
   /** Genera el embedding (1536 dims) de un texto. */
   async embed(text: string): Promise<number[]> {
     const model =

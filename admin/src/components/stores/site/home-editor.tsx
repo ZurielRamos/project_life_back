@@ -126,6 +126,7 @@ function createSection(type: SectionType): HomeSection {
         columns: 4,
         image: "1",
         randomExclude: 0,
+        speed: "normal",
         ctaLabel: "Ver todo",
         ctaUrl: "/tienda",
       }

@@ -15,6 +15,7 @@ import { ApiError } from "@/lib/api"
 import {
   generateDesign,
   previewDesign,
+  rankDesignColors,
   renderDesignSvg,
   uploadDesignImage,
 } from "@/lib/designs-api"
@@ -26,6 +27,13 @@ import {
 } from "@/lib/products-api"
 import { fileToDataUri } from "@/lib/file"
 import {
+  mergeColorOrder,
+  readLastDesignSettings,
+  saveLastDesignSettings,
+  type LastDesignSettings,
+  type TargetColorState,
+} from "@/lib/design-settings"
+import {
   computeAnchor,
   ensureFontLoaded,
   isSvgFile,
@@ -35,153 +43,33 @@ import {
 } from "@/lib/svg-template"
 import type {
   CompatibilityLink,
-  ProductColor,
   DesignArea,
   DesignPrintArea,
   DesignSeoView,
   Font,
-  PhotoSession,
   Product,
   ProductSummary,
+  RankedColor,
   RenderSvgField,
 } from "@/types/api"
 import { Button } from "@/components/ui/button"
 import { AppHeader } from "@/components/app-header"
 import { Combobox } from "@/components/ui/combobox"
 import { Label } from "@/components/ui/label"
-import { SortableList } from "@/components/ui/sortable"
+import { ColorOrderList } from "@/components/designs/color-order-list"
+import {
+  effectiveColorIds,
+  rankedOrder,
+  rankingNotes,
+} from "@/lib/effective-colors"
+import { deriveDesignAreas } from "@/lib/design-areas"
 import { AreaCanvas, type Placement } from "@/components/designs/area-canvas"
 import { SvgFieldsDialog } from "@/components/designs/svg-fields-dialog"
-
-/**
- * Lista de colores reordenable arrastrando (asa ⋮⋮, o ↑ ↓ con el teclado).
- * Clic en la fila activa/desactiva el color.
- */
-function ColorOrderList({
-  colors,
-  order,
-  isActive,
-  onReorder,
-  onToggle,
-}: {
-  colors: ProductColor[]
-  order: string[]
-  isActive: (colorId: string) => boolean
-  onReorder: (order: string[]) => void
-  onToggle: (colorId: string) => void
-}) {
-  const byId = new Map(colors.map((c) => [c.id, c]))
-  const items = order.filter((id) => byId.has(id))
-  return (
-    <SortableList
-      items={items}
-      onReorder={onReorder}
-      itemLabel="color"
-      getItemName={(id) => byId.get(id)?.name ?? "color"}
-      className="flex flex-col gap-1.5"
-      renderItem={(colorId, { handle }) => {
-        const color = byId.get(colorId)!
-        const active = isActive(colorId)
-        return (
-          <div
-            data-keep-selection
-            className={
-              "flex items-center gap-1 rounded-lg border py-1 pr-2 pl-1 transition-colors " +
-              (active
-                ? "border-neutral-900 bg-neutral-50"
-                : "border-neutral-200 opacity-60")
-            }
-          >
-            {handle}
-            <button
-              type="button"
-              aria-pressed={active}
-              onClick={() => onToggle(colorId)}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
-            >
-              <span
-                className="size-4 shrink-0 rounded-full border border-black/10"
-                style={{ backgroundColor: color.hex }}
-              />
-              <span className="min-w-0 flex-1 truncate text-neutral-700">
-                {color.name}
-              </span>
-              <span
-                className={
-                  "size-3.5 shrink-0 rounded-full border " +
-                  (active
-                    ? "border-neutral-900 bg-neutral-900"
-                    : "border-neutral-300")
-                }
-              />
-            </button>
-          </div>
-        )
-      }}
-    />
-  )
-}
 
 let keyCounter = 0
 function nextKey(): string {
   keyCounter += 1
   return `pl_${keyCounter}`
-}
-
-/**
- * Deriva las áreas de diseño desde los smart objects "dise" del primer
- * mockup de la primera sesión del producto. Cada área = un smart object,
- * con su nombre y su tamaño en px de la plantilla (B1).
- */
-function deriveDesignAreas(product: Product | null): DesignPrintArea[] {
-  if (!product) return []
-  const sessions = [...(product.photoSessions ?? [])]
-    .filter((s) => (s.mockups ?? []).length > 0)
-    .sort(
-      (a, b) =>
-        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    )
-
-  const objectsOf = (session: PhotoSession): DesignArea[] => {
-    const firstMockup = [...(session.mockups ?? [])].sort(
-      (a, b) => a.position - b.position
-    )[0]
-    return (firstMockup?.smartObjects ?? [])
-      .filter((so) => (so.name ?? "").toLowerCase().startsWith("dise"))
-      .map((so) => ({
-        smartObjectUuid: so.uuid,
-        // El nombre del smart object suele venir como "diseo"; se muestra
-        // como "Diseño" en la UI (reemplazo global, case-insensitive).
-        name: (so.name ?? "Diseño").replace(/diseo/gi, "Diseño"),
-        widthPx: so.size?.width ?? 100,
-        heightPx: so.size?.height ?? 100,
-      }))
-  }
-
-  // Una entrada por área de impresión: su primera sesión anclada con mockups.
-  const areas = [...(product.printAreas ?? [])].sort(
-    (a, b) => a.position - b.position
-  )
-  const groups: DesignPrintArea[] = []
-  for (const area of areas) {
-    const session = sessions.find((s) => s.printAreaId === area.id)
-    if (!session) continue
-    const objects = objectsOf(session)
-    if (objects.length > 0) {
-      groups.push({ id: area.id, name: area.name, objects })
-    }
-  }
-  if (groups.length > 0) return groups
-
-  // Productos antiguos sin sesiones ancladas: una sola área con la primera
-  // sesión (igual que el backend).
-  if (sessions[0]) {
-    const objects = objectsOf(sessions[0])
-    if (objects.length > 0) {
-      return [{ id: "legacy", name: "Área de diseño", objects }]
-    }
-  }
-  return []
 }
 
 /**
@@ -215,6 +103,13 @@ export function DesignNewPage() {
   )
   const [loadingTarget, setLoadingTarget] = useState<string | null>(null)
   const [hasCopyright, setHasCopyright] = useState<boolean | null>(null)
+  // Colores recomendados por producto para la imagen actual.
+  const [colorRankings, setColorRankings] = useState<
+    Record<string, RankedColor[]>
+  >({})
+  const [rankingColors, setRankingColors] = useState(false)
+  const rankedForRef = useRef(new Map<string, string>())
+  const rankSeqRef = useRef(0)
   const [colorOrder, setColorOrder] = useState<string[]>([])
   const [activeColorIds, setActiveColorIds] = useState<Set<string>>(new Set())
 
@@ -277,35 +172,104 @@ export function DesignNewPage() {
     }
   }, [])
 
-  // Al elegir producto, carga sus áreas/colores y reinicia el lienzo.
-  const loadProduct = useCallback(async (pid: string) => {
-    setLoadingProduct(true)
-    setError(null)
-    try {
-      const [data, links] = await Promise.all([
-        getProduct(pid),
-        getProductCompatibilities(pid).catch(() => [] as CompatibilityLink[]),
-      ])
-      setProduct(data)
-      setCompatLinks(links)
-      setTargetState({})
-      setTargetProducts({})
-      const colorIds = (data.colors ?? []).map((c) => c.id)
-      setColorOrder(colorIds)
-      setActiveColorIds(new Set(colorIds))
-      setPlacements([])
-      setSelectedKey(null)
-      setMainAreaId(null)
-    } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : "No se pudo cargar el producto."
-      setError(message)
-    } finally {
-      setLoadingProduct(false)
-    }
-  }, [])
+  // Evita que una carga antigua pise a la más reciente.
+  const loadSeqRef = useRef(0)
+
+  /**
+   * Al elegir producto, carga sus áreas/colores y reinicia el lienzo. Con
+   * `preset` (ajustes del último diseño) restaura colores, área principal y
+   * productos compatibles en vez de usar los valores por defecto.
+   */
+  const loadProduct = useCallback(
+    async (pid: string, preset?: LastDesignSettings) => {
+      const seq = ++loadSeqRef.current
+      setLoadingProduct(true)
+      setError(null)
+      try {
+        const [data, links] = await Promise.all([
+          getProduct(pid),
+          getProductCompatibilities(pid).catch(
+            () => [] as CompatibilityLink[]
+          ),
+        ])
+
+        const colorIds = (data.colors ?? []).map((c) => c.id)
+        let order = colorIds
+        let active = new Set(colorIds)
+        let mainId: string | null = null
+        const restoredTargets: Record<string, TargetColorState> = {}
+        const restoredTargetProducts: Record<string, Product> = {}
+
+        if (preset) {
+          order = mergeColorOrder(preset.colorOrder, colorIds)
+          active = new Set(
+            preset.activeColorIds.filter((id) => colorIds.includes(id))
+          )
+          const areaIds = new Set((data.printAreas ?? []).map((a) => a.id))
+          if (preset.mainAreaId && areaIds.has(preset.mainAreaId)) {
+            mainId = preset.mainAreaId
+          }
+          const compatibleIds = new Set(
+            links.map((l) => l.compatibleProductId)
+          )
+          const targetIds = Object.keys(preset.targets).filter((id) =>
+            compatibleIds.has(id)
+          )
+          const targets = await Promise.all(
+            targetIds.map((id) => getProduct(id).catch(() => null))
+          )
+          targets.forEach((target) => {
+            if (!target) return
+            const saved = preset.targets[target.id]
+            const tColorIds = target.colors.map((c) => c.id)
+            restoredTargetProducts[target.id] = target
+            restoredTargets[target.id] = {
+              order: mergeColorOrder(saved?.order ?? [], tColorIds),
+              active: (saved?.active ?? []).filter((id) =>
+                tColorIds.includes(id)
+              ),
+            }
+          })
+        }
+
+        if (seq !== loadSeqRef.current) return
+        setProduct(data)
+        setCompatLinks(links)
+        setTargetState(restoredTargets)
+        setTargetProducts(restoredTargetProducts)
+        setColorOrder(order)
+        setActiveColorIds(active)
+        setPlacements([])
+        setSelectedKey(null)
+        setMainAreaId(mainId)
+      } catch (err) {
+        if (seq !== loadSeqRef.current) return
+        if (preset) {
+          // El producto del último diseño ya no existe: empezar en blanco.
+          setProductId("")
+          setProduct(null)
+          return
+        }
+        const message =
+          err instanceof ApiError
+            ? err.message
+            : "No se pudo cargar el producto."
+        setError(message)
+      } finally {
+        if (seq === loadSeqRef.current) setLoadingProduct(false)
+      }
+    },
+    []
+  )
+
+  // Precarga los ajustes del último diseño generado (todo salvo imágenes).
+  useEffect(() => {
+    const last = readLastDesignSettings()
+    if (!last) return
+    setHasCopyright(last.hasCopyright)
+    setProductId(last.productId)
+    void loadProduct(last.productId, last)
+  }, [loadProduct])
 
   function handleProductChange(pid: string) {
     setProductId(pid)
@@ -803,6 +767,16 @@ export function DesignNewPage() {
         }),
         colorIds: activeColorIdsOrdered,
       })
+      saveLastDesignSettings({
+        productId,
+        hasCopyright,
+        colorOrder,
+        activeColorIds: activeColorIdsOrdered,
+        mainAreaId: anchoredAreas.length > 0 ? effectiveMainId : null,
+        targets: Object.fromEntries(
+          chosenTargets.map((t) => [t.id, targetState[t.id]])
+        ),
+      })
       navigate("/designs")
     } catch (err) {
       const message =
@@ -844,6 +818,74 @@ export function DesignNewPage() {
   )
   const colors = product?.colors ?? []
   const hasImages = placements.length > 0
+
+  // Imagen que decide los colores: la del área principal o, si aún no hay
+  // principal, la primera colocada.
+  const mainUuids = new Set(
+    printAreas
+      .find((pa) => pa.id === effectiveMainAreaId)
+      ?.objects.map((o) => o.smartObjectUuid) ?? []
+  )
+  const referenceUrl =
+    (placements.find((p) => mainUuids.has(p.printAreaId)) ?? placements[0])
+      ?.imageUrl ?? null
+  const targetIdsKey = Object.keys(targetState).sort().join(",")
+
+  // Al cambiar la imagen (o activar un compatible) ordena los colores de
+  // cada producto de mejor a peor y desmarca los de muy bajo contraste.
+  // Una sola vez por producto e imagen: no pisa los cambios manuales.
+  useEffect(() => {
+    if (!referenceUrl || !productId) {
+      setColorRankings({})
+      return
+    }
+    const ids = [productId, ...targetIdsKey.split(",").filter(Boolean)]
+    const pending = ids.filter(
+      (id) => rankedForRef.current.get(id) !== referenceUrl
+    )
+    if (pending.length === 0) return
+    const seq = ++rankSeqRef.current
+    setRankingColors(true)
+    rankDesignColors(referenceUrl, pending)
+      .then((result) => {
+        if (seq !== rankSeqRef.current) return
+        for (const id of pending) rankedForRef.current.set(id, referenceUrl)
+        setColorRankings((prev) => {
+          // Rankings de otra imagen ya no aplican.
+          const keep = Object.fromEntries(
+            Object.entries(prev).filter(
+              ([id]) => rankedForRef.current.get(id) === referenceUrl
+            )
+          )
+          return { ...keep, ...result }
+        })
+        const main = result[productId]
+        if (main) {
+          setColorOrder((prev) => rankedOrder(prev, main))
+          // El ranking cubre todos los colores del producto.
+          setActiveColorIds(
+            new Set(effectiveColorIds(main.map((r) => r.colorId), main))
+          )
+        }
+        setTargetState((prev) => {
+          const next = { ...prev }
+          for (const [id, ranking] of Object.entries(result)) {
+            if (id === productId || !next[id]) continue
+            next[id] = {
+              order: rankedOrder(next[id].order, ranking),
+              active: effectiveColorIds(next[id].order, ranking),
+            }
+          }
+          return next
+        })
+      })
+      .catch(() => {
+        /* sin ranking se mantiene el orden actual */
+      })
+      .finally(() => {
+        if (seq === rankSeqRef.current) setRankingColors(false)
+      })
+  }, [referenceUrl, productId, targetIdsKey])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6">
@@ -1029,8 +1071,16 @@ export function DesignNewPage() {
               ) : (
                 <>
                   <p className="mb-3 text-xs text-neutral-500">
-                    Actívalos y arrástralos para ordenarlos. Se generará un render por cada color
-                    activo.
+                    {rankingColors ? (
+                      <span className="flex items-center gap-1.5">
+                        <Loader2 className="size-3 animate-spin" />
+                        Ordenando colores según el diseño…
+                      </span>
+                    ) : colorRankings[product.id] ? (
+                      "Ordenados según el diseño; los de poco contraste se desmarcan. Puedes cambiarlos."
+                    ) : (
+                      "Actívalos y arrástralos para ordenarlos. Se generará un render por cada color activo."
+                    )}
                   </p>
                   <ColorOrderList
                     colors={colors}
@@ -1038,6 +1088,7 @@ export function DesignNewPage() {
                     isActive={(id) => activeColorIds.has(id)}
                     onReorder={setColorOrder}
                     onToggle={toggleColor}
+                    notes={rankingNotes(colorRankings[product.id])}
                   />
                 </>
               )}
@@ -1082,6 +1133,7 @@ export function DesignNewPage() {
                           )
                         }
                         onToggle={(id) => toggleTargetColor(t.id, id)}
+                        notes={rankingNotes(colorRankings[t.id])}
                       />
                     </>
                   )}

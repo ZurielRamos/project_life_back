@@ -96,6 +96,43 @@ export class CloudinaryService implements OnModuleInit {
     };
   }
 
+  /**
+   * Sube una imagen a partir de un buffer en memoria, por stream (sin
+   * convertirla a base64). Se usa en la carga masiva de diseños.
+   */
+  uploadImageBuffer(
+    buffer: Buffer,
+    options: { folder?: string; publicId?: string } = {},
+  ): Promise<UploadedImage> {
+    return new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        {
+          folder: options.folder ?? this.defaultFolder,
+          public_id: options.publicId,
+          resource_type: 'image',
+          overwrite: true,
+        },
+        (error, response) => {
+          if (error || !response) {
+            reject(
+              new Error(error?.message ?? 'Cloudinary no devolvió respuesta'),
+            );
+            return;
+          }
+          resolve({
+            url: response.secure_url,
+            publicId: response.public_id,
+            width: response.width,
+            height: response.height,
+            format: response.format,
+            bytes: response.bytes,
+          });
+        },
+      );
+      stream.end(buffer);
+    });
+  }
+
   /** Elimina un asset de Cloudinary por su publicId. */
   async deleteByPublicId(publicId: string): Promise<void> {
     await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });

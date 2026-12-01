@@ -5,6 +5,13 @@ import { FontsModule } from '../fonts/fonts.module';
 import { PrintAreaCompatibility } from '../products/entities/print-area-compatibility.entity';
 import { PrintArea } from '../products/entities/print-area.entity';
 import { Product } from '../products/entities/product.entity';
+import { DesignImportsController } from './bulk/design-imports.controller';
+import { DesignImportsProcessor } from './bulk/design-imports.processor';
+import { DESIGN_IMPORT_QUEUE } from './bulk/design-imports.queue';
+import { DesignImportsService } from './bulk/design-imports.service';
+import { DesignImportItem } from './bulk/entities/design-import-item.entity';
+import { DesignImport } from './bulk/entities/design-import.entity';
+import { ColorRankingService } from './colors/color-ranking.service';
 import { DesignsController } from './designs.controller';
 import { DesignsProcessor } from './designs.processor';
 import { DESIGN_QUEUE } from './designs.queue';
@@ -25,11 +32,19 @@ import { Design } from './entities/design.entity';
       PrintArea,
       PrintAreaCompatibility,
     ]),
+    TypeOrmModule.forFeature([DesignImport, DesignImportItem]),
     BullModule.registerQueue({ name: DESIGN_QUEUE }),
+    BullModule.registerQueue({ name: DESIGN_IMPORT_QUEUE }),
     FontsModule,
   ],
-  controllers: [DesignsController],
-  providers: [DesignsService, DesignsProcessor],
+  controllers: [DesignsController, DesignImportsController],
+  providers: [
+    DesignsService,
+    DesignsProcessor,
+    DesignImportsService,
+    DesignImportsProcessor,
+    ColorRankingService,
+  ],
   exports: [DesignsService],
 })
 export class DesignsModule {}

@@ -3,6 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { buildCorsOrigin } from './common/cors-origin';
+import {
+  BULK_CHUNK_BODY_LIMIT,
+  getUploadLimits,
+} from './modules/designs/bulk/upload-limits';
 import { StoreDomainsService } from './modules/stores/store-domains.service';
 
 async function bootstrap() {
@@ -12,9 +16,16 @@ async function bootstrap() {
   const domains = app.get(StoreDomainsService);
 
   // Límite ampliado: las imágenes de diseño llegan como data URI (base64).
-  const { json, urlencoded } = await import('express');
-  app.use(json({ limit: '15mb' }));
-  app.use(urlencoded({ limit: '15mb', extended: true }));
+  // Se deriva de DESIGN_MAX_FILE_MB (ver upload-limits.ts).
+  const { json, raw, urlencoded } = await import('express');
+  const { jsonBodyLimit } = getUploadLimits();
+  // Partes binarias del zip de la carga masiva (antes que el parser JSON).
+  app.use(
+    '/api/design-imports',
+    raw({ type: 'application/octet-stream', limit: BULK_CHUNK_BODY_LIMIT }),
+  );
+  app.use(json({ limit: jsonBodyLimit }));
+  app.use(urlencoded({ limit: jsonBodyLimit, extended: true }));
 
   // CORS para permitir que el frontend (admin) consuma la API.
   // CORS_ORIGIN admite una lista separada por comas; por defecto, Vite dev.

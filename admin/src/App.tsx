@@ -11,6 +11,7 @@ import { ProductDetailPage } from "@/pages/product-detail-page"
 import { ProfilePage } from "@/pages/profile-page"
 import { DesignsPage } from "@/pages/designs-page"
 import { DesignNewPage } from "@/pages/design-new-page"
+import { DesignBulkPage } from "@/pages/design-bulk-page"
 import { DesignDetailPage } from "@/pages/design-detail-page"
 import { UsersPage } from "@/pages/users-page"
 import { SettingsPage } from "@/pages/settings-page"
@@ -34,6 +35,7 @@ function App() {
               <Route path="/products/:id" element={<ProductDetailPage />} />
               <Route path="/designs" element={<DesignsPage />} />
               <Route path="/designs/new" element={<DesignNewPage />} />
+              <Route path="/designs/bulk" element={<DesignBulkPage />} />
               <Route path="/designs/:id" element={<DesignDetailPage />} />
               <Route path="/stores" element={<StoresPage />} />
               <Route path="/stores/:id" element={<StoreDetailPage />} />

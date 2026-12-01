@@ -12,6 +12,7 @@ import {
 } from './dto/list-storefront-designs.dto';
 import { SearchStorefrontDesignsDto } from './dto/search-storefront-designs.dto';
 import { StoresService } from '../stores/stores.service';
+import type { ProductOverrides } from '../stores/product-overrides';
 
 /** Un color del producto con todas sus imágenes (renders). */
 export interface StorefrontColor {
@@ -60,6 +61,10 @@ export interface StorefrontProduct {
   sizeChartColumns: string[];
   /** Unidad del size chart ("cm" | "inch"). */
   sizeChartUnit: string | null;
+  /** Marca de la prenda. */
+  brand: string | null;
+  /** Descripción de la prenda (no del diseño). */
+  productDescription: string | null;
   /** Composición de la tela (solo en el detalle). */
   composition: string | null;
   /** Instrucciones de cuidado (solo en el detalle). */
@@ -113,17 +118,23 @@ export class StorefrontService {
   }
 
   /**
-   * Ids de diseños visibles para la tienda indicada (por slug). Devuelve
-   * null si no se pidió tienda (catálogo completo). Lanza 404 si la tienda
-   * no existe o está inactiva.
+   * Ids de diseños visibles para la tienda indicada (por slug) y sus ajustes
+   * de productos. `scope` es null si no se pidió tienda (catálogo completo).
+   * Lanza 404 si la tienda no existe o está inactiva.
    */
-  private async resolveStoreScope(slug?: string): Promise<string[] | null> {
-    if (!slug) return null;
+  private async resolveStoreContext(slug?: string): Promise<{
+    scope: string[] | null;
+    overrides: ProductOverrides;
+  }> {
+    if (!slug) return { scope: null, overrides: {} };
     const store = await this.storesService.findActiveBySlug(slug);
     if (!store) {
       throw new NotFoundException('Tienda no encontrada');
     }
-    return this.storesService.getVisibleDesignIds(store.id);
+    return {
+      scope: await this.storesService.getVisibleDesignIds(store.id),
+      overrides: store.productOverrides ?? {},
+    };
   }
 
   /**
@@ -146,7 +157,7 @@ export class StorefrontService {
       return { items: [], total: 0, limit, offset };
     }
 
-    const scope = await this.resolveStoreScope(query.store);
+    const { scope, overrides } = await this.resolveStoreContext(query.store);
     if (scope && scope.length === 0) {
       return { items: [], total: 0, limit, offset };
     }
@@ -199,7 +210,7 @@ export class StorefrontService {
     const mapped = orderedIds
       .map((id) => byId.get(id))
       .filter((d): d is Design => !!d)
-      .map((d) => this.toStorefrontProduct(d))
+      .map((d) => this.toStorefrontProduct(d, overrides))
       // Solo productos con portada (imagen lista).
       .filter((p) => p.cover !== null);
 
@@ -221,7 +232,7 @@ export class StorefrontService {
     const limit = query.limit ?? 24;
     const offset = query.offset ?? 0;
 
-    const scope = await this.resolveStoreScope(query.store);
+    const { scope, overrides } = await this.resolveStoreContext(query.store);
     if (scope && scope.length === 0) {
       return { items: [], total: 0, limit, offset };
     }
@@ -269,7 +280,7 @@ export class StorefrontService {
     qb.orderBy('design.created_at', query.sort === 'oldest' ? 'ASC' : 'DESC');
 
     const designs = await qb.getMany();
-    const mapped = designs.map((d) => this.toStorefrontProduct(d));
+    const mapped = designs.map((d) => this.toStorefrontProduct(d, overrides));
 
     // Solo productos con al menos una imagen lista.
     const withImage = this.sortProducts(
@@ -325,7 +336,7 @@ export class StorefrontService {
     slug: string,
     storeSlug?: string,
   ): Promise<StorefrontProduct> {
-    const scope = await this.resolveStoreScope(storeSlug);
+    const { scope, overrides } = await this.resolveStoreContext(storeSlug);
     const qb = this.designsRepository
       .createQueryBuilder('design')
       .leftJoinAndSelect('design.product', 'product')
@@ -354,11 +365,19 @@ export class StorefrontService {
     if (!design) {
       throw new NotFoundException('Producto no encontrado');
     }
-    return this.toStorefrontProduct(design);
+    return this.toStorefrontProduct(design, overrides);
   }
 
-  private toStorefrontProduct(design: Design): StorefrontProduct {
+  /**
+   * Convierte un diseño en producto de tienda. `overrides` son los ajustes de
+   * la tienda: cada dato ajustado reemplaza al del catálogo.
+   */
+  private toStorefrontProduct(
+    design: Design,
+    overrides: ProductOverrides = {},
+  ): StorefrontProduct {
     const product = design.product ?? null;
+    const ov = (product && overrides[product.id]) || {};
     const renders = (design.renders ?? [])
       .filter((r) => r.status === 'done' && r.imageUrl)
       .sort((a, b) => a.position - b.position);
@@ -387,15 +406,20 @@ export class StorefrontService {
     const customization = this.buildCustomization(design, renders);
 
     // Tallas (solo vienen cargadas en el detalle via getBySlug).
+    // La tienda puede ocultar tallas y cambiar su nombre o precio.
     const sizes: StorefrontSize[] = (product?.sizes ?? [])
       .slice()
       .sort((a, b) => a.position - b.position)
-      .map((s) => ({
-        name: s.name,
-        label: s.labelName,
-        priceCents: s.priceCents ?? null,
-        measurements: s.measurements ?? {},
-      }));
+      .filter((s) => !ov.sizes?.[s.id]?.hidden)
+      .map((s) => {
+        const so = ov.sizes?.[s.id];
+        return {
+          name: s.name,
+          label: so?.label ?? s.labelName,
+          priceCents: so?.priceCents ?? s.priceCents ?? null,
+          measurements: s.measurements ?? {},
+        };
+      });
 
     return {
       id: design.id,
@@ -406,15 +430,17 @@ export class StorefrontService {
         design.seo?.metaDescription ?? design.seo?.description ?? null,
       fit: product?.fit ?? null,
       category: product?.category ?? null,
-      priceCents: product?.basePriceCents ?? null,
+      priceCents: ov.priceCents ?? product?.basePriceCents ?? null,
       currency: product?.currency ?? null,
       cover,
       colors,
       sizes,
       sizeChartColumns: product?.sizeChartColumns ?? [],
       sizeChartUnit: product?.sizeChartUnit ?? null,
-      composition: product?.composition ?? null,
-      careInstructions: product?.careInstructions ?? null,
+      brand: ov.brand ?? product?.brand ?? null,
+      productDescription: ov.description ?? product?.description ?? null,
+      composition: ov.composition ?? product?.composition ?? null,
+      careInstructions: ov.careInstructions ?? product?.careInstructions ?? null,
       createdAt:
         design.createdAt instanceof Date
           ? design.createdAt.toISOString()

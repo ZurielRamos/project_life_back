@@ -194,6 +194,9 @@ export interface CategoriesSection extends HomeSectionBase {
   tiles: CategoryTileConfig[];
 }
 
+export const FEATURED_SPEEDS = ['off', 'slow', 'normal', 'fast'] as const;
+export type FeaturedSpeed = (typeof FEATURED_SPEEDS)[number];
+
 export type FeaturedSort =
   'newest' | 'oldest' | 'price-asc' | 'price-desc' | 'random';
 
@@ -225,6 +228,8 @@ export interface FeaturedSection extends HomeSectionBase {
   image: '1' | '2' | '3' | 'random';
   /** En aleatoria, posición que nunca se elige (0 = ninguna). */
   randomExclude: 0 | 1 | 2 | 3;
+  /** Velocidad del movimiento automático en escritorio ('off' = quieto). */
+  speed: FeaturedSpeed;
   ctaLabel: string;
   ctaUrl: string;
 }
@@ -863,6 +868,7 @@ function normSection(v: unknown, index: number): HomeSection | null {
         columns: columns as 3 | 4 | 5,
         image: oneOf(v.image, ['1', '2', '3', 'random'] as const, '1'),
         randomExclude: int(v.randomExclude, 0, 3, 0) as 0 | 1 | 2 | 3,
+        speed: oneOf(v.speed, FEATURED_SPEEDS, 'normal'),
         ctaLabel: str(v.ctaLabel, 40),
         ctaUrl: link(v.ctaUrl) || '/tienda',
       };

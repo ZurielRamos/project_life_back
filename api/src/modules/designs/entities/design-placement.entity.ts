@@ -44,6 +44,15 @@ export class DesignPlacement {
   imagePublicId: string | null;
 
   /**
+   * SHA-256 (hex) del archivo de imagen. Sirve para detectar diseños
+   * repetidos en la carga masiva. Se rellena en segundo plano para las
+   * colocaciones que no lo traen (diseños antiguos o del editor).
+   */
+  @Index()
+  @Column({ name: 'image_hash', type: 'varchar', length: 64, nullable: true })
+  imageHash: string | null;
+
+  /**
    * Si la imagen se generó desde una plantilla SVG con texto editable:
    * URL del SVG fuente (raw en Cloudinary) y los valores de los campos
    * `<text id>` usados. Permiten re-editar los nombres sin resubir el SVG.

@@ -16,6 +16,7 @@ import {
   Loader2,
   Package,
   Palette,
+  Pencil,
   Search,
   Settings2,
   Shapes,
@@ -38,12 +39,15 @@ import { useAuth } from "@/hooks/use-auth"
 import { useSubdomainAvailability } from "@/hooks/use-subdomain-availability"
 import type {
   DesignSummary,
+  ProductOverride,
+  ProductOverrides,
   ProductSummary,
   Store,
   StoreSocialLinks,
   UpdateStorePayload,
 } from "@/types/api"
 import { AppHeader } from "@/components/app-header"
+import { ProductOverrideDialog } from "@/components/stores/product-override-dialog"
 import { SubdomainStatus } from "@/components/stores/subdomain-status"
 import { ImageUpload } from "@/components/stores/image-upload"
 import { StorePreview } from "@/components/stores/store-preview"
@@ -90,12 +94,15 @@ interface FormState {
   phone: string
   address: string
   currency: string
+  showPriceDecimals: boolean
   locale: string
   seoTitle: string
   seoDescription: string
   socialLinks: Record<keyof StoreSocialLinks, string>
   productIds: string[]
   designIds: string[]
+  allDesignsProductIds: string[]
+  productOverrides: ProductOverrides
 }
 
 const SOCIAL_FIELDS: { key: keyof StoreSocialLinks; label: string; placeholder: string }[] = [
@@ -126,6 +133,7 @@ function toForm(store: Store): FormState {
     phone: store.phone ?? "",
     address: store.address ?? "",
     currency: store.currency,
+    showPriceDecimals: store.showPriceDecimals ?? false,
     locale: store.locale,
     seoTitle: store.seoTitle ?? "",
     seoDescription: store.seoDescription ?? "",
@@ -140,6 +148,8 @@ function toForm(store: Store): FormState {
     },
     productIds: store.productIds,
     designIds: store.designIds,
+    allDesignsProductIds: store.allDesignsProductIds ?? [],
+    productOverrides: store.productOverrides ?? {},
   }
 }
 
@@ -174,12 +184,14 @@ const SECTION_FIELDS: Record<SectionId, (keyof FormState)[]> = {
     "primaryColor",
     "secondaryColor",
     "currency",
+    "showPriceDecimals",
     "locale",
   ],
   contact: ["contactEmail", "phone", "address", "socialLinks"],
   domain: ["slug"],
   seo: ["seoTitle", "seoDescription"],
-  products: ["productIds"],
+  // productOverrides se guarda al instante desde su diálogo.
+  products: ["productIds", "allDesignsProductIds"],
   designs: ["designIds"],
 }
 
@@ -246,6 +258,11 @@ export function StoreDetailPage() {
   const [form, setForm] = useState<FormState | null>(null)
   const [products, setProducts] = useState<ProductSummary[]>([])
   const [designs, setDesigns] = useState<DesignSummary[]>([])
+  /** Producto cuyo diálogo de ajustes para la tienda está abierto. */
+  const [overrideTarget, setOverrideTarget] = useState<{
+    id: string
+    name: string
+  } | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -314,19 +331,26 @@ export function StoreDetailPage() {
   // Solo se ofrecen los diseños de los productos elegidos en la sección
   // Productos (los demás no se podrían vender en esta tienda).
   const selectedProductIds = form?.productIds
+  // Productos guardados con "todos los diseños": sus diseños van marcados
+  // solos (se usa lo guardado, no la edición pendiente de Productos).
+  const savedAllDesigns = store?.allDesignsProductIds
   const designItems = useMemo<CatalogItem[]>(() => {
     const allowed = new Set(selectedProductIds ?? [])
+    const auto = new Set(savedAllDesigns ?? [])
     return designs
       .filter((d) => allowed.has(d.productId))
       .map((d) => ({
         id: d.id,
         name: d.name,
-        subtitle: d.productName,
+        subtitle: auto.has(d.productId)
+          ? `${d.productName ?? ""} · todos los diseños`
+          : d.productName,
         imageUrl: d.coverImageUrl,
         // Solo se pueden publicar diseños terminados.
         disabled: d.status !== "ready",
+        locked: auto.has(d.productId) && d.status === "ready",
       }))
-  }, [designs, selectedProductIds])
+  }, [designs, selectedProductIds, savedAllDesigns])
 
   /**
    * Cambia los productos publicados y quita de la selección los diseños de
@@ -336,6 +360,11 @@ export function StoreDetailPage() {
     setForm((prev) => {
       if (!prev) return prev
       const next = { ...prev, productIds: ids }
+      // "Todos los diseños" solo aplica a productos publicados.
+      const kept = new Set(ids)
+      next.allDesignsProductIds = prev.allDesignsProductIds.filter((id) =>
+        kept.has(id)
+      )
       // Sin el listado de diseños (p. ej. sin permiso) no se puede deducir
       // a qué producto pertenece cada uno: se deja la selección como está.
       if (designs.length > 0) {
@@ -358,6 +387,25 @@ export function StoreDetailPage() {
       prev
         ? { ...prev, socialLinks: { ...prev.socialLinks, [key]: value } }
         : prev
+    )
+  }
+
+  /**
+   * Guarda al instante los ajustes de UN producto (desde su diálogo), sin
+   * enviar el resto de ediciones pendientes de la sección.
+   */
+  async function saveProductOverride(
+    productId: string,
+    override: ProductOverride | null
+  ) {
+    if (!store) return
+    const next = { ...(store.productOverrides ?? {}) }
+    if (override) next[productId] = override
+    else delete next[productId]
+    const updated = await updateStore(store.id, { productOverrides: next })
+    setStore(updated)
+    setForm((prev) =>
+      prev ? { ...prev, productOverrides: updated.productOverrides ?? {} } : prev
     )
   }
 
@@ -834,10 +882,32 @@ export function StoreDetailPage() {
                         />
                       </Field>
                     </div>
+                    <label className="flex items-start gap-2 text-sm text-neutral-700">
+                      <input
+                        type="checkbox"
+                        checked={form.showPriceDecimals}
+                        onChange={(e) =>
+                          patch("showPriceDecimals", e.target.checked)
+                        }
+                        disabled={readOnly}
+                        className="mt-0.5 size-4"
+                        aria-describedby="price-decimals-hint"
+                      />
+                      <span>
+                        Mostrar decimales en los precios
+                        <span
+                          id="price-decimals-hint"
+                          className="block text-xs text-neutral-500"
+                        >
+                          Con la opción activa: «{form.currency || "USD"} 19,90».
+                          Sin ella: «{form.currency || "USD"} 20».
+                        </span>
+                      </span>
+                    </label>
                   </div>
                 </div>
               </Section>
-      
+
               <Section
                 id="contact"
                 title="Contacto y redes sociales"
@@ -1022,6 +1092,83 @@ export function StoreDetailPage() {
                   selectedIds={form.productIds}
                   onChange={handleProductsChange}
                   emptyMessage="No hay productos en el catálogo principal."
+                  renderExtra={(item, selected) => {
+                    if (!selected) return null
+                    const checked = form.allDesignsProductIds.includes(item.id)
+                    const customized = !!form.productOverrides[item.id]
+                    return (
+                      <div className="border-t bg-neutral-50 text-xs text-neutral-700">
+                        <label className="flex cursor-pointer items-center gap-2 px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              patch(
+                                "allDesignsProductIds",
+                                e.target.checked
+                                  ? [...form.allDesignsProductIds, item.id]
+                                  : form.allDesignsProductIds.filter(
+                                      (id) => id !== item.id
+                                    )
+                              )
+                            }
+                            className="size-3.5 accent-neutral-900"
+                          />
+                          Mostrar todos los diseños (incluye los nuevos)
+                        </label>
+                        <div className="flex items-center justify-between gap-2 border-t px-3 py-2">
+                          <span
+                            className={
+                              customized
+                                ? "font-medium text-amber-700"
+                                : "text-neutral-500"
+                            }
+                          >
+                            {customized
+                              ? "Personalizado en esta tienda"
+                              : "Datos del catálogo"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOverrideTarget({ id: item.id, name: item.name })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-2 py-1 font-medium text-neutral-900 hover:bg-neutral-100"
+                          >
+                            <Pencil className="size-3" aria-hidden="true" />
+                            {customized ? "Editar ajustes" : "Personalizar"}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  }}
+                />
+                <p className="text-xs text-neutral-500">
+                  «Personalizar» cambia precio, descripción, marca, composición,
+                  cuidados y tallas solo en esta tienda; el producto del
+                  catálogo no se modifica.
+                </p>
+                <ProductOverrideDialog
+                  productId={overrideTarget?.id ?? null}
+                  productName={overrideTarget?.name ?? ""}
+                  storeName={store.title || store.name}
+                  value={
+                    overrideTarget
+                      ? form.productOverrides[overrideTarget.id]
+                      : undefined
+                  }
+                  onOpenChange={(o) => {
+                    if (!o) setOverrideTarget(null)
+                  }}
+                  savedProduct={
+                    !!overrideTarget &&
+                    store.productIds.includes(overrideTarget.id)
+                  }
+                  onApply={(override) =>
+                    overrideTarget
+                      ? saveProductOverride(overrideTarget.id, override)
+                      : Promise.resolve()
+                  }
                 />
               </Section>
       
@@ -1050,7 +1197,17 @@ export function StoreDetailPage() {
                     selectedIds={form.designIds.filter((id) =>
                       designItems.some((item) => item.id === id)
                     )}
-                    onChange={(ids) => patch("designIds", ids)}
+                    onChange={(ids) =>
+                      patch(
+                        "designIds",
+                        // Los marcados por "todos los diseños" no se guardan
+                        // uno a uno: los publica la regla del producto.
+                        ids.filter(
+                          (id) =>
+                            !designItems.some((i) => i.id === id && i.locked)
+                        )
+                      )
+                    }
                     emptyMessage="Los productos elegidos todavía no tienen diseños."
                   />
                 )}
