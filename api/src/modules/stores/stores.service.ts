@@ -20,9 +20,13 @@ import {
 } from './site-config';
 import { StoreDomainsService } from './store-domains.service';
 import { normalizeProductOverrides } from './product-overrides';
+import { STORE_PUBLISHED_SQL } from './store-publication';
 
 /** Tienda sin relaciones pesadas: solo los ids del catálogo asignado. */
-export type StoreView = Omit<Store, 'products' | 'designs' | 'siteConfig'> & {
+export type StoreView = Omit<
+  Store,
+  'products' | 'designs' | 'excludedDesigns' | 'siteConfig'
+> & {
   /** Configuración del sitio ya resuelta (con valores por defecto). */
   siteConfig: SiteConfig;
   productIds: string[];
@@ -34,7 +38,7 @@ export type StoreView = Omit<Store, 'products' | 'designs' | 'siteConfig'> & {
 /** Fila de listado: tienda con contadores. */
 export type StoreSummary = Omit<
   Store,
-  'products' | 'designs' | 'siteConfig'
+  'products' | 'designs' | 'excludedDesigns' | 'siteConfig'
 > & {
   productCount: number;
   designCount: number;
@@ -125,14 +129,23 @@ export class StoresService {
     const rows = await this.storesRepository
       .createQueryBuilder('store')
       .loadRelationCountAndMap('store.productCount', 'store.products')
-      .loadRelationCountAndMap('store.designCount', 'store.designs')
       .orderBy('store.createdAt', 'DESC')
       .getMany();
+    // Diseños visibles de verdad (según el modo de cada producto).
+    const counts: { id: string; n: string }[] = await this.dataSource.query(
+      `SELECT st.id, count(*) FILTER (WHERE ${STORE_PUBLISHED_SQL}) AS n
+         FROM stores st
+         JOIN store_products sp ON sp.store_id = st.id
+         JOIN designs d ON d.product_id = sp.product_id AND d.status = 'ready'
+        GROUP BY st.id`,
+    );
+    const countById = new Map(counts.map((c) => [c.id, Number(c.n)]));
     return rows.map((row) => {
       // La configuración del sitio es pesada y no se necesita en el listado.
       const { siteConfig: _siteConfig, ...rest } = row;
       return {
         ...rest,
+        designCount: countById.get(row.id) ?? 0,
         publicUrl: this.publicUrlFor(row.slug, row.id),
       } as unknown as StoreSummary;
     });
@@ -165,6 +178,9 @@ export class StoresService {
     if (!store) {
       throw new NotFoundException('Tienda no encontrada');
     }
+    // Estado previo, para convertir los diseños al cambiar de modo.
+    const prevProducts = await this.productIdsOf(id);
+    const prevAll = [...(store.allDesignsProductIds ?? [])];
 
     const slug =
       dto.slug !== undefined ? dto.slug.trim().toLowerCase() : undefined;
@@ -212,7 +228,67 @@ export class StoresService {
       );
     }
     await this.storesRepository.save(store);
+    await this.syncPublicationModes(
+      id,
+      prevProducts,
+      prevAll,
+      dto.productIds ?? prevProducts,
+      store.allDesignsProductIds ?? [],
+    );
     return this.findOne(id);
+  }
+
+  /**
+   * Mantiene lo publicado al cambiar el modo de un producto que ya estaba
+   * en la tienda, y limpia lo de productos retirados:
+   *  - "elegidos" -> "todos": los no elegidos pasan a excepciones.
+   *  - "todos" -> "elegidos": los visibles (no excluidos) pasan a elegidos.
+   * Un producto nuevo en modo "todos" publica todos sus diseños.
+   */
+  private async syncPublicationModes(
+    storeId: string,
+    prevProducts: string[],
+    prevAll: string[],
+    products: string[],
+    all: string[],
+  ): Promise<void> {
+    const was = new Set(prevProducts);
+    const wasAll = new Set(prevAll);
+    const isAll = new Set(all);
+    const toAll = products.filter((p) => was.has(p) && !wasAll.has(p) && isAll.has(p));
+    const toPicked = products.filter((p) => was.has(p) && wasAll.has(p) && !isAll.has(p));
+
+    await this.dataSource.transaction(async (m) => {
+      if (toAll.length > 0) {
+        await m.query(
+          `INSERT INTO store_design_exclusions (store_id, design_id)
+           SELECT $1, d.id FROM designs d
+            WHERE d.product_id = ANY($2::uuid[])
+              AND NOT EXISTS (SELECT 1 FROM store_designs sd
+                               WHERE sd.store_id = $1 AND sd.design_id = d.id)
+           ON CONFLICT DO NOTHING`,
+          [storeId, toAll],
+        );
+      }
+      if (toPicked.length > 0) {
+        await m.query(
+          `INSERT INTO store_designs (store_id, design_id)
+           SELECT $1, d.id FROM designs d
+            WHERE d.product_id = ANY($2::uuid[])
+              AND NOT EXISTS (SELECT 1 FROM store_design_exclusions x
+                               WHERE x.store_id = $1 AND x.design_id = d.id)
+           ON CONFLICT DO NOTHING`,
+          [storeId, toPicked],
+        );
+      }
+      // Las excepciones solo aplican a productos en modo "todos".
+      await m.query(
+        `DELETE FROM store_design_exclusions x USING designs d
+          WHERE x.store_id = $1 AND d.id = x.design_id
+            AND NOT (d.product_id = ANY($2::uuid[]))`,
+        [storeId, all],
+      );
+    });
   }
 
   async remove(id: string): Promise<void> {
@@ -339,23 +415,15 @@ export class StoresService {
    * producto base también está publicado en la misma tienda.
    */
   async getVisibleDesignIds(storeId: string): Promise<string[]> {
-    // Diseños elegidos uno a uno + todos los diseños de los productos con
-    // "todos los diseños" activo (incluye los creados después). Siempre
-    // limitado a productos publicados en la tienda.
+    // Por producto publicado: en modo "todos", todos sus diseños (también
+    // los nuevos) menos las excepciones; en modo "elegidos", solo los
+    // elegidos. Sin los de copyright si la tienda los oculta.
     const rows: { design_id: string }[] = await this.dataSource.query(
-      `SELECT sd.design_id
-         FROM store_designs sd
-         JOIN designs d ON d.id = sd.design_id
-         JOIN store_products sp
-           ON sp.store_id = sd.store_id AND sp.product_id = d.product_id
-        WHERE sd.store_id = $1
-       UNION
-       SELECT d.id AS design_id
-         FROM stores s
-         JOIN store_products sp ON sp.store_id = s.id
+      `SELECT d.id AS design_id
+         FROM stores st
+         JOIN store_products sp ON sp.store_id = st.id
          JOIN designs d ON d.product_id = sp.product_id
-        WHERE s.id = $1
-          AND s.all_designs_product_ids ? sp.product_id::text`,
+        WHERE st.id = $1 AND ${STORE_PUBLISHED_SQL}`,
       [storeId],
     );
     return rows.map((r) => r.design_id);
@@ -445,6 +513,9 @@ export class StoresService {
     if (dto.isActive !== undefined) out.isActive = dto.isActive;
     if (dto.customDesignerEnabled !== undefined) {
       out.customDesignerEnabled = dto.customDesignerEnabled;
+    }
+    if (dto.hideCopyrighted !== undefined) {
+      out.hideCopyrighted = dto.hideCopyrighted;
     }
     if (dto.currency !== undefined) out.currency = dto.currency.toUpperCase();
     if (dto.showPriceDecimals !== undefined) {

@@ -49,6 +49,7 @@
     "rxjs": "^7.8.1",
     "sudomock": "^2.13.0",
     "typeorm": "^0.3.20",
+    "undici": "^6.29.1",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {

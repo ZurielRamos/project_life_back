@@ -19,7 +19,9 @@ import {
   Pencil,
   Search,
   Settings2,
+  Heart,
   Shapes,
+  TextSearch,
   Share2,
   Trash2,
   type LucideIcon,
@@ -27,7 +29,6 @@ import {
 
 import { cn } from "@/lib/utils"
 import { ApiError } from "@/lib/api"
-import { listDesigns } from "@/lib/designs-api"
 import { listProducts } from "@/lib/products-api"
 import {
   deleteStore,
@@ -38,7 +39,6 @@ import {
 import { useAuth } from "@/hooks/use-auth"
 import { useSubdomainAvailability } from "@/hooks/use-subdomain-availability"
 import type {
-  DesignSummary,
   ProductOverride,
   ProductOverrides,
   ProductSummary,
@@ -57,6 +57,9 @@ import {
 } from "@/components/stores/use-image-upload"
 import { CustomDomains } from "@/components/stores/custom-domains"
 import { NotificationsEditor } from "@/components/stores/notifications-editor"
+import { StoreDesignsManager } from "@/components/stores/store-designs-manager"
+import { StoreSearchInsights } from "@/components/stores/store-search-insights"
+import { StoreFavoriteInsights } from "@/components/stores/store-favorite-insights"
 import { SiteEditor } from "@/components/stores/site/site-editor"
 import {
   SITE_SECTIONS,
@@ -161,6 +164,8 @@ type SectionId =
   | "seo"
   | "products"
   | "designs"
+  | "search"
+  | "favorites"
 
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: Settings2 },
@@ -170,6 +175,8 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "seo", label: "SEO", icon: Search },
   { id: "products", label: "Productos", icon: Package },
   { id: "designs", label: "Diseños", icon: Shapes },
+  { id: "search", label: "Búsquedas", icon: TextSearch },
+  { id: "favorites", label: "Favoritos", icon: Heart },
 ]
 
 /** Campos del formulario que guarda cada sección (guardado independiente). */
@@ -192,7 +199,11 @@ const SECTION_FIELDS: Record<SectionId, (keyof FormState)[]> = {
   seo: ["seoTitle", "seoDescription"],
   // productOverrides se guarda al instante desde su diálogo.
   products: ["productIds", "allDesignsProductIds"],
-  designs: ["designIds"],
+  // Los diseños se guardan al instante desde su gestor.
+  designs: [],
+  // Solo lectura: métricas.
+  search: [],
+  favorites: [],
 }
 
 /** Sección activa del menú lateral; cada <Section> solo se muestra si coincide. */
@@ -257,7 +268,6 @@ export function StoreDetailPage() {
   const [store, setStore] = useState<Store | null>(null)
   const [form, setForm] = useState<FormState | null>(null)
   const [products, setProducts] = useState<ProductSummary[]>([])
-  const [designs, setDesigns] = useState<DesignSummary[]>([])
   /** Producto cuyo diálogo de ajustes para la tienda está abierto. */
   const [overrideTarget, setOverrideTarget] = useState<{
     id: string
@@ -291,15 +301,13 @@ export function StoreDetailPage() {
       getStoresConfig().catch(() => ({ baseDomain: null })),
       // El catálogo es de solo lectura aquí; si falta permiso, queda vacío.
       listProducts().catch(() => [] as ProductSummary[]),
-      listDesigns().catch(() => [] as DesignSummary[]),
     ])
-      .then(([storeData, config, productsData, designsData]) => {
+      .then(([storeData, config, productsData]) => {
         if (!active) return
         setStore(storeData)
         setBaseDomain(config.baseDomain)
         setForm(toForm(storeData))
         setProducts(productsData)
-        setDesigns(designsData)
       })
       .catch((err) => {
         if (!active) return
@@ -328,53 +336,25 @@ export function StoreDetailPage() {
     [products]
   )
 
-  // Solo se ofrecen los diseños de los productos elegidos en la sección
-  // Productos (los demás no se podrían vender en esta tienda).
-  const selectedProductIds = form?.productIds
-  // Productos guardados con "todos los diseños": sus diseños van marcados
-  // solos (se usa lo guardado, no la edición pendiente de Productos).
-  const savedAllDesigns = store?.allDesignsProductIds
-  const designItems = useMemo<CatalogItem[]>(() => {
-    const allowed = new Set(selectedProductIds ?? [])
-    const auto = new Set(savedAllDesigns ?? [])
-    return designs
-      .filter((d) => allowed.has(d.productId))
-      .map((d) => ({
-        id: d.id,
-        name: d.name,
-        subtitle: auto.has(d.productId)
-          ? `${d.productName ?? ""} · todos los diseños`
-          : d.productName,
-        imageUrl: d.coverImageUrl,
-        // Solo se pueden publicar diseños terminados.
-        disabled: d.status !== "ready",
-        locked: auto.has(d.productId) && d.status === "ready",
-      }))
-  }, [designs, selectedProductIds, savedAllDesigns])
-
   /**
-   * Cambia los productos publicados y quita de la selección los diseños de
-   * los productos que ya no están elegidos.
+   * Cambia los productos publicados. Los que se quitan dejan de publicar sus
+   * diseños (lo limpia el servidor al guardar).
    */
   function handleProductsChange(ids: string[]) {
     setForm((prev) => {
       if (!prev) return prev
-      const next = { ...prev, productIds: ids }
-      // "Todos los diseños" solo aplica a productos publicados.
       const kept = new Set(ids)
-      next.allDesignsProductIds = prev.allDesignsProductIds.filter((id) =>
-        kept.has(id)
-      )
-      // Sin el listado de diseños (p. ej. sin permiso) no se puede deducir
-      // a qué producto pertenece cada uno: se deja la selección como está.
-      if (designs.length > 0) {
-        const allowed = new Set(ids)
-        const valid = new Set(
-          designs.filter((d) => allowed.has(d.productId)).map((d) => d.id)
-        )
-        next.designIds = prev.designIds.filter((id) => valid.has(id))
+      const before = new Set(prev.productIds)
+      // Los productos nuevos empiezan en modo "todos" (con excepciones).
+      const added = ids.filter((id) => !before.has(id))
+      return {
+        ...prev,
+        productIds: ids,
+        allDesignsProductIds: [
+          ...prev.allDesignsProductIds.filter((id) => kept.has(id)),
+          ...added,
+        ],
       }
-      return next
     })
   }
 
@@ -1094,28 +1074,47 @@ export function StoreDetailPage() {
                   emptyMessage="No hay productos en el catálogo principal."
                   renderExtra={(item, selected) => {
                     if (!selected) return null
-                    const checked = form.allDesignsProductIds.includes(item.id)
+                    const allMode = form.allDesignsProductIds.includes(item.id)
                     const customized = !!form.productOverrides[item.id]
                     return (
                       <div className="border-t bg-neutral-50 text-xs text-neutral-700">
-                        <label className="flex cursor-pointer items-center gap-2 px-3 py-2">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              patch(
-                                "allDesignsProductIds",
-                                e.target.checked
-                                  ? [...form.allDesignsProductIds, item.id]
-                                  : form.allDesignsProductIds.filter(
-                                      (id) => id !== item.id
-                                    )
-                              )
-                            }
-                            className="size-3.5 accent-neutral-900"
-                          />
-                          Mostrar todos los diseños (incluye los nuevos)
-                        </label>
+                        <div className="flex flex-col gap-1 px-3 py-2">
+                          <span className="text-neutral-500">Diseños</span>
+                          <div className="flex gap-1" role="radiogroup" aria-label={`Diseños de ${item.name}`}>
+                            {[
+                              { all: true, label: "Todos" },
+                              { all: false, label: "Solo los elegidos" },
+                            ].map((opt) => (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                role="radio"
+                                aria-checked={allMode === opt.all}
+                                onClick={() =>
+                                  patch(
+                                    "allDesignsProductIds",
+                                    opt.all
+                                      ? [...new Set([...form.allDesignsProductIds, item.id])]
+                                      : form.allDesignsProductIds.filter((id) => id !== item.id)
+                                  )
+                                }
+                                className={cn(
+                                  "flex-1 rounded-md border px-2 py-1 font-medium",
+                                  allMode === opt.all
+                                    ? "border-neutral-900 bg-neutral-900 text-white"
+                                    : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100"
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                          <span className="text-[11px] text-neutral-500">
+                            {allMode
+                              ? "Publica todos, también los nuevos. Oculta excepciones en Diseños."
+                              : "Solo los que publiques a mano en Diseños."}
+                          </span>
+                        </div>
                         <div className="flex items-center justify-between gap-2 border-t px-3 py-2">
                           <span
                             className={
@@ -1175,13 +1174,13 @@ export function StoreDetailPage() {
               <Section
                 id="designs"
                 title="Diseños publicados"
-                description="Elige cuáles diseños se publican aquí. Solo aparecen los diseños de los productos publicados en la tienda, y únicamente los terminados."
+                description="Publica u oculta diseños de los productos de la tienda. Solo aparecen los terminados. Los cambios se guardan al instante."
               >
-                {form.productIds.length === 0 ? (
+                {store.productIds.length === 0 ? (
                   <div className="flex flex-col items-start gap-3">
                     <p className="text-sm text-neutral-500">
-                      Primero elige los productos de la tienda; aquí solo se
-                      muestran los diseños de esos productos.
+                      Primero elige y guarda los productos de la tienda; aquí
+                      solo se muestran los diseños de esos productos.
                     </p>
                     <Button
                       type="button"
@@ -1192,29 +1191,33 @@ export function StoreDetailPage() {
                     </Button>
                   </div>
                 ) : (
-                  <CatalogPicker
-                    items={designItems}
-                    selectedIds={form.designIds.filter((id) =>
-                      designItems.some((item) => item.id === id)
-                    )}
-                    onChange={(ids) =>
-                      patch(
-                        "designIds",
-                        // Los marcados por "todos los diseños" no se guardan
-                        // uno a uno: los publica la regla del producto.
-                        ids.filter(
-                          (id) =>
-                            !designItems.some((i) => i.id === id && i.locked)
-                        )
-                      )
-                    }
-                    emptyMessage="Los productos elegidos todavía no tienen diseños."
+                  <StoreDesignsManager
+                    store={store}
+                    products={products
+                      .filter((p) => store.productIds.includes(p.id))
+                      .map((p) => ({ id: p.id, name: p.name }))}
+                    readOnly={!canUpdate}
+                    onStoreChange={(updated) => setStore(updated)}
                   />
                 )}
               </Section>
+              <Section
+                id="search"
+                title="Búsquedas"
+                description="Qué buscan los clientes en la tienda y qué no encuentran. Solo se guarda el texto buscado, sin datos del cliente."
+              >
+                <StoreSearchInsights storeId={store.id} />
+              </Section>
+              <Section
+                id="favorites"
+                title="Favoritos"
+                description="Los diseños que más personas tienen guardados en esta tienda (visitantes y clientes)."
+              >
+                <StoreFavoriteInsights storeId={store.id} />
+              </Section>
             </fieldset>
           </ActiveSectionContext.Provider>
-            {canUpdate && !siteSection && !showNotifications && (
+            {canUpdate && !siteSection && !showNotifications && section !== "designs" && section !== "search" && section !== "favorites" && (
               <div className="flex items-center gap-3">
                 <Button onClick={handleSave} disabled={saving || !dirty || blocked}>
                   {saving && <Loader2 className="size-4 animate-spin" />}

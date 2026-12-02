@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   AlertCircle,
   CheckCircle2,
   FileArchive,
+  Layers,
   Loader2,
   Palette,
   Pencil,
@@ -12,9 +13,33 @@ import {
 
 import { ApiError } from "@/lib/api"
 import { listDesigns } from "@/lib/designs-api"
-import type { DesignStatus, DesignSummary } from "@/types/api"
+import { listCollections } from "@/lib/collections-api"
+import { listProducts } from "@/lib/products-api"
+import type {
+  Collection,
+  DesignFilters,
+  DesignStatus,
+  DesignSummary,
+  ProductSummary,
+} from "@/types/api"
 import { AppHeader } from "@/components/app-header"
+import { CollectionsDialog } from "@/components/designs/collections-dialog"
+import {
+  DesignFiltersBar,
+  Pager,
+} from "@/components/designs/design-filters-bar"
 import { Button } from "@/components/ui/button"
+
+const PAGE_SIZE = 48
+const FILTER_KEYS = [
+  "q",
+  "productId",
+  "collectionId",
+  "status",
+  "copyright",
+  "from",
+  "to",
+] as const
 
 const STATUS_LABEL: Record<DesignStatus, string> = {
   draft: "Borrador",
@@ -47,50 +72,99 @@ function StatusBadge({ status }: { status: DesignStatus }) {
 
 export function DesignsPage() {
   const navigate = useNavigate()
+  // Filtros y página en la URL: se conservan al volver de un diseño.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const filters = useMemo<DesignFilters>(() => {
+    const out: Record<string, string> = {}
+    for (const key of FILTER_KEYS) {
+      const v = searchParams.get(key)
+      if (v) out[key] = v
+    }
+    return out as DesignFilters
+  }, [searchParams])
+  const offset = Number(searchParams.get("offset") ?? 0) || 0
+  const filtersKey = JSON.stringify(filters)
+
   const [designs, setDesigns] = useState<DesignSummary[]>([])
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [products, setProducts] = useState<ProductSummary[]>([])
+  const [collections, setCollections] = useState<Collection[]>([])
+  const [collectionsOpen, setCollectionsOpen] = useState(false)
 
-  // Refresca la lista. `silent` evita el spinner de pantalla completa
-  // cuando el refresco viene del polling de diseños en generación.
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true)
-    setError(null)
-    try {
-      setDesigns(await listDesigns())
-    } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : "No se pudieron cargar los diseños."
-      setError(message)
-    } finally {
-      if (!silent) setLoading(false)
-    }
+  const loadCollections = useCallback(() => {
+    listCollections()
+      .then((data) => setCollections(data.items))
+      .catch(() => undefined)
   }, [])
+
+  useEffect(() => {
+    listProducts().then(setProducts).catch(() => undefined)
+    loadCollections()
+  }, [loadCollections])
+
+  // Refresca la página actual. `silent` evita el spinner cuando el refresco
+  // viene del polling de diseños en generación.
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true)
+      setError(null)
+      try {
+        const page = await listDesigns(JSON.parse(filtersKey) as DesignFilters, {
+          limit: PAGE_SIZE,
+          offset,
+        })
+        setDesigns(page.items)
+        setTotal(page.total)
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "No se pudieron cargar los diseños."
+        )
+      } finally {
+        if (!silent) setLoading(false)
+      }
+    },
+    [filtersKey, offset]
+  )
 
   useEffect(() => {
     void load()
   }, [load])
 
-  // Mientras haya diseños "generando", refresca en segundo plano para que
-  // el estado se actualice solo (sin tener que recargar la página).
+  // Mientras haya diseños "generando" en la página, refresca en segundo plano.
   const hasGenerating = designs.some((d) => d.status === "generating")
   useEffect(() => {
     if (!hasGenerating) return
-    const interval = setInterval(() => {
-      void load(true)
-    }, 3000)
+    const interval = setInterval(() => void load(true), 3000)
     return () => clearInterval(interval)
   }, [hasGenerating, load])
 
+  function updateParams(next: DesignFilters, nextOffset = 0) {
+    const params = new URLSearchParams()
+    for (const key of FILTER_KEYS) {
+      const v = next[key]
+      if (v) params.set(key, String(v))
+    }
+    if (nextOffset > 0) params.set("offset", String(nextOffset))
+    setSearchParams(params, { replace: true })
+  }
+
+  const filtered = Object.keys(filters).length > 0
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-6 p-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
       <AppHeader
         title="Diseños"
         description="Crea diseños colocando imágenes en las áreas de impresión de un producto."
         actions={
           <>
+            <Button variant="outline" onClick={() => setCollectionsOpen(true)}>
+              <Layers className="size-4" />
+              Colecciones
+            </Button>
             <Button
               variant="outline"
               onClick={() => navigate("/designs/bulk")}
@@ -106,7 +180,15 @@ export function DesignsPage() {
         }
       />
 
-      {loading ? (
+      <DesignFiltersBar
+        value={filters}
+        onChange={(next) => updateParams(next)}
+        products={products}
+        collections={collections}
+        showStatus
+      />
+
+      {loading && designs.length === 0 ? (
         <div className="flex flex-1 items-center justify-center">
           <Loader2 className="size-6 animate-spin text-neutral-400" />
         </div>
@@ -120,15 +202,26 @@ export function DesignsPage() {
       ) : designs.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-neutral-500">
           <Palette className="size-10 text-neutral-300" />
-          <p className="text-sm">Aún no hay diseños.</p>
-          <Button variant="outline" onClick={() => navigate("/designs/new")}>
-            <Plus className="size-4" />
-            Crear el primero
-          </Button>
+          {filtered ? (
+            <p className="text-sm">Ningún diseño coincide con los filtros.</p>
+          ) : (
+            <>
+              <p className="text-sm">Aún no hay diseños.</p>
+              <Button variant="outline" onClick={() => navigate("/designs/new")}>
+                <Plus className="size-4" />
+                Crear el primero
+              </Button>
+            </>
+          )}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+          <div
+            className={
+              "grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 " +
+              (loading ? "opacity-60" : "")
+            }
+          >
             {designs.map((design) => (
               <Link
                 key={design.id}
@@ -141,6 +234,7 @@ export function DesignsPage() {
                     <img
                       src={design.coverImageUrl}
                       alt={design.name}
+                      loading="lazy"
                       className="size-full object-cover"
                     />
                   ) : (
@@ -153,23 +247,51 @@ export function DesignsPage() {
                     </span>
                   )}
                 </div>
-
                 <div className="flex flex-1 flex-col gap-1 p-2.5">
                   <h3 className="line-clamp-2 text-sm font-medium text-neutral-900">
                     {design.name}
                   </h3>
                   <p className="truncate text-xs text-neutral-500">
                     {design.productName ?? "Producto"}
+                    {design.code ? ` · #${design.code}` : ""}
                   </p>
-                  <div className="mt-auto pt-1">
+                  {design.collections.length > 0 && (
+                    <p className="truncate text-[11px] text-neutral-400">
+                      {design.collections.map((c) => c.name).join(" · ")}
+                    </p>
+                  )}
+                  <div className="mt-auto flex flex-wrap gap-1 pt-1">
                     <StatusBadge status={design.status} />
+                    {design.status === "ready" && design.hasSeo === false && (
+                      <span
+                        className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800"
+                        title="La IA no generó el SEO. Se reintenta solo; también puedes regenerarlo en el diseño."
+                      >
+                        Sin SEO · no publicado
+                      </span>
+                    )}
                   </div>
                 </div>
               </Link>
             ))}
           </div>
+          <Pager
+            offset={offset}
+            limit={PAGE_SIZE}
+            total={total}
+            onChange={(o) => updateParams(filters, o)}
+          />
         </div>
       )}
+
+      <CollectionsDialog
+        open={collectionsOpen}
+        onOpenChange={setCollectionsOpen}
+        onChanged={() => {
+          loadCollections()
+          void load(true)
+        }}
+      />
     </div>
   )
 }

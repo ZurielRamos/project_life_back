@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
+import { CollectionsService } from './collections/collections.service';
 import { DesignsService } from './designs.service';
 import { DESIGN_QUEUE, type DesignJob } from './designs.queue';
 
@@ -15,7 +16,10 @@ import { DESIGN_QUEUE, type DesignJob } from './designs.queue';
 export class DesignsProcessor extends WorkerHost {
   private readonly logger = new Logger(DesignsProcessor.name);
 
-  constructor(private readonly designsService: DesignsService) {
+  constructor(
+    private readonly designsService: DesignsService,
+    private readonly collectionsService: CollectionsService,
+  ) {
     super();
   }
 
@@ -27,6 +31,14 @@ export class DesignsProcessor extends WorkerHost {
     }
     if (data.type === 'finalize') {
       await this.designsService.finalizeDesign(data.designId);
+      return;
+    }
+    if (data.type === 'seo-retry') {
+      await this.designsService.retrySeo(data.designId, data.attempt);
+      return;
+    }
+    if (data.type === 'collections-backfill') {
+      await this.collectionsService.backfill();
       return;
     }
     this.logger.warn(`Job de tipo desconocido: ${JSON.stringify(data)}`);

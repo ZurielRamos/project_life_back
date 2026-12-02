@@ -381,6 +381,14 @@ export function HeaderEditor({ value, onChange, brand }: Props) {
           checked={value.sticky}
           onChange={(sticky) => set({ sticky })}
         />
+        {value.sticky && (
+          <SwitchField
+            label="Esconder al bajar"
+            description="Se oculta al recorrer la página hacia abajo y reaparece al subir. Si la barra inferior también lo tiene, se mueven juntos."
+            checked={!!value.hideOnScroll}
+            onChange={(hideOnScroll) => set({ hideOnScroll })}
+          />
+        )}
       </Card>
 
       <Card title="Iconos" description="Accesos a la derecha del encabezado.">
@@ -398,7 +406,7 @@ export function HeaderEditor({ value, onChange, brand }: Props) {
         />
         <SwitchField
           label="Favoritos"
-          description="La página de favoritos aún no está disponible: el icono llevaría a una página vacía."
+          description="Corazón con contador que lleva a los diseños guardados por el cliente."
           checked={value.showFavorites}
           onChange={(showFavorites) => set({ showFavorites })}
         />

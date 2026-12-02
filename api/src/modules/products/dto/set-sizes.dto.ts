@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsInt,
   IsObject,
   IsOptional,
@@ -39,6 +40,10 @@ export class ProductSizeInputDto {
   @IsOptional()
   @IsObject()
   measurements?: Record<string, number>;
+  /** Talla predefinida (solo se respeta la primera marcada). */
+  @IsOptional()
+  @IsBoolean()
+  isDefault?: boolean;
 }
 
 /**

@@ -12,6 +12,8 @@ import { StoreDomainsService } from './store-domains.service';
 import { StoreNotificationsController } from './store-notifications.controller';
 import { StoreNotificationsService } from './store-notifications.service';
 import { StoresController } from './stores.controller';
+import { SearchModule } from '../search/search.module';
+import { StoreDesignsService } from './store-designs.service';
 import { StoresService } from './stores.service';
 import { VercelDomainsClient } from './vercel-domains.client';
 
@@ -25,10 +27,12 @@ import { VercelDomainsClient } from './vercel-domains.client';
       Design,
     ]),
     BullModule.registerQueue({ name: STORE_DOMAINS_QUEUE }),
+    SearchModule,
   ],
   controllers: [StoresController, StoreNotificationsController],
   providers: [
     StoresService,
+    StoreDesignsService,
     StoreNotificationsService,
     StoreDomainsService,
     StoreDomainsProcessor,

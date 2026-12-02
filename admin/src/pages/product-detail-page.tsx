@@ -267,6 +267,16 @@ export function ProductDetailPage() {
           />
           <Field label="Composición" value={product.composition} />
           <Field label="Cuidado" value={product.careInstructions} />
+          <Field
+            label="Fabricación"
+            value={
+              product.leadTimeMinDays != null && product.leadTimeMaxDays != null
+                ? product.leadTimeMinDays === product.leadTimeMaxDays
+                  ? `${product.leadTimeMinDays} días`
+                  : `${product.leadTimeMinDays} a ${product.leadTimeMaxDays} días`
+                : null
+            }
+          />
         </div>
         {modelInfo &&
           (modelInfo.label ||

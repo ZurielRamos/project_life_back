@@ -25,7 +25,11 @@ import {
   type PreviewResult,
   type RenderSvgResult,
 } from './designs.service';
+import { Collection } from './collections/collection.entity';
+import { CollectionsService } from './collections/collections.service';
 import { ColorRankingService } from './colors/color-ranking.service';
+import { ListDesignsDto } from './dto/list-designs.dto';
+import { SetDesignCollectionsDto } from './dto/set-design-collections.dto';
 import type { RankedColor } from './colors/effective-colors';
 import { GenerateDesignDto } from './dto/generate-design.dto';
 import { RankColorsDto } from './dto/rank-colors.dto';
@@ -42,6 +46,7 @@ export class DesignsController {
   constructor(
     private readonly designsService: DesignsService,
     private readonly colorRanking: ColorRankingService,
+    private readonly collectionsService: CollectionsService,
   ) {}
 
   /**
@@ -64,10 +69,13 @@ export class DesignsController {
     return this.designsService.generate(dto);
   }
 
+  /** Listado paginado con filtros (búsqueda, producto, colección...). */
   @Get()
   @RequirePermissions(Permissions.DesignsRead)
-  findAll(): Promise<DesignSummary[]> {
-    return this.designsService.findAll();
+  findPage(
+    @Query() query: ListDesignsDto,
+  ): Promise<{ items: DesignSummary[]; total: number }> {
+    return this.designsService.findPage(query);
   }
 
   /** Búsqueda semántica de diseños por significado (pgvector). */
@@ -153,6 +161,16 @@ export class DesignsController {
     );
     res.setHeader('Content-Length', String(buffer.length));
     res.end(buffer);
+  }
+
+  /** Reemplaza las colecciones del diseño (por nombre; crea las nuevas). */
+  @Put(':id/collections')
+  @RequirePermissions(Permissions.DesignsUpdate)
+  setCollections(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetDesignCollectionsDto,
+  ): Promise<Collection[]> {
+    return this.collectionsService.setForDesign(id, dto.names);
   }
 
   /** Reemplaza por completo las colocaciones del diseño. */

@@ -4,6 +4,7 @@ import {
   Megaphone,
   MessageSquare,
   PanelBottom,
+  PanelBottomDashed,
   PanelTop,
   Plug,
   type LucideIcon,
@@ -15,6 +16,7 @@ import type { SiteConfig } from "@/types/api"
 export type SiteSectionId =
   | "announcement"
   | "header"
+  | "bottomNav"
   | "footer"
   | "home"
   | "contactPage"
@@ -44,6 +46,13 @@ export const SITE_SECTIONS: SiteSectionMeta[] = [
     description: "Menú de navegación del sitio.",
     icon: PanelTop,
     key: "header",
+  },
+  {
+    id: "bottomNav",
+    label: "Barra inferior",
+    description: "Botones fijos abajo en el celular.",
+    icon: PanelBottomDashed,
+    key: "bottomNav",
   },
   {
     id: "footer",

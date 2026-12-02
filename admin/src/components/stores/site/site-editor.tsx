@@ -7,6 +7,7 @@ import type { SiteConfig, Store } from "@/types/api"
 import { Button } from "@/components/ui/button"
 
 import { AnnouncementEditor } from "./announcement-editor"
+import { BottomNavEditor } from "./bottom-nav-editor"
 import { ContactEditor } from "./contact-editor"
 import { FooterEditor } from "./footer-editor"
 import { HeaderEditor } from "./header-editor"
@@ -30,6 +31,20 @@ function validate(key: keyof SiteConfig, draft: SiteConfig): string | null {
         return "Todos los enlaces del menú necesitan un destino."
       }
       return null
+    case "bottomNav": {
+      const nav = draft.bottomNav
+      if (!nav?.enabled) return null
+      if (nav.items.length < 2) {
+        return "La barra inferior necesita al menos 2 botones (o desactívala)."
+      }
+      if (nav.items.some((i) => !i.label.trim())) {
+        return "Todos los botones de la barra inferior necesitan un texto."
+      }
+      if (nav.items.some((i) => i.type === "link" && !i.url.trim())) {
+        return "Los botones con enlace propio necesitan un destino."
+      }
+      return null
+    }
     case "footer": {
       if (draft.footer.columns.some((c) => !c.title.trim())) {
         return "Todas las columnas necesitan un título."
@@ -183,6 +198,14 @@ export function SiteEditor({
               }}
               value={draft.header}
               onChange={(v) => setKey("header", v)}
+            />
+          )}
+          {section === "bottomNav" && (
+            <BottomNavEditor
+              value={
+                draft.bottomNav ?? { enabled: false, hideOnScroll: false, items: [] }
+              }
+              onChange={(v) => setKey("bottomNav", v)}
             />
           )}
           {section === "footer" && (

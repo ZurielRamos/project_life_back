@@ -68,6 +68,14 @@ export class Product {
   @Column({ name: 'care_instructions', type: 'text', nullable: true })
   careInstructions: string | null;
 
+  /**
+   * Tiempo de fabricación sobre pedido, en días (rango). Se publica en la
+   * ficha y en los datos estructurados (handlingTime). Null = no informado.
+   */
+  @Column({ name: 'lead_time_min_days', type: 'int', nullable: true })
+  leadTimeMinDays: number | null;
+  @Column({ name: 'lead_time_max_days', type: 'int', nullable: true })
+  leadTimeMaxDays: number | null;
   @Column({ type: 'varchar', nullable: true })
   fit: ProductFit | null;
 

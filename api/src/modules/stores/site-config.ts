@@ -63,11 +63,47 @@ export interface HeaderConfig {
   menuCase: 'as-typed' | 'uppercase';
   /** Fijo arriba al hacer scroll (true) o se desplaza con la página (false). */
   sticky: boolean;
+  /** Si es fijo: se esconde al bajar y reaparece al subir. */
+  hideOnScroll: boolean;
   showSearch: boolean;
   showFavorites: boolean;
   showAccount: boolean;
   /** Botón de menú (hamburguesa) en móvil con los enlaces del menú. */
   mobileMenu: boolean;
+}
+
+/**
+ * Destino de un botón de la barra inferior (móvil). Los tipos fijos tienen
+ * su icono y su destino; "link" usa la URL indicada.
+ *  - whatsapp: chat con el número de la tienda (se oculta si no tiene).
+ *  - account: perfil si hay sesión; si no, abre el inicio de sesión.
+ */
+export type BottomNavItemType =
+  | 'home'
+  | 'shop'
+  | 'search'
+  | 'contact'
+  | 'whatsapp'
+  | 'account'
+  | 'favorites'
+  | 'link';
+
+export interface BottomNavItem {
+  type: BottomNavItemType;
+  label: string;
+  /** Solo para "link". */
+  url: string;
+}
+
+/**
+ * Barra de navegación inferior, solo en móvil. No se muestra en la ficha de
+ * producto (allí va la barra de compra).
+ */
+export interface BottomNavConfig {
+  enabled: boolean;
+  /** Se esconde al bajar y reaparece al subir. */
+  hideOnScroll: boolean;
+  items: BottomNavItem[];
 }
 
 export interface FooterColumn {
@@ -129,8 +165,8 @@ export interface SitePage {
 }
 
 export interface IntegrationsConfig {
-  googleAnalyticsId: string;
-  metaPixelId: string;
+  /** Contenedor de Google Tag Manager (GTM-XXXX): única vía de carga de analítica y publicidad. */
+  googleTagManagerId: string;
   googleSiteVerification: string;
 }
 
@@ -262,6 +298,7 @@ export type HomeSection =
 export interface SiteConfig {
   announcement: AnnouncementConfig;
   header: HeaderConfig;
+  bottomNav: BottomNavConfig;
   footer: FooterConfig;
   home: { sections: HomeSection[] };
   contact: ContactPageConfig;
@@ -272,6 +309,7 @@ export interface SiteConfig {
 export const SITE_CONFIG_KEYS = [
   'announcement',
   'header',
+  'bottomNav',
   'footer',
   'home',
   'contact',
@@ -284,6 +322,8 @@ export const SITE_CONFIG_KEYS = [
 // ---------------------------------------------------------------------------
 
 const MAX_NAV_ITEMS = 8;
+/** Botones de la barra inferior: más de 5 no caben en un móvil. */
+const MAX_BOTTOM_NAV_ITEMS = 5;
 const MAX_FOOTER_COLUMNS = 4;
 const MAX_LINKS_PER_COLUMN = 10;
 const MAX_LEGAL_LINKS = 6;
@@ -418,9 +458,9 @@ export function defaultSiteConfig(): SiteConfig {
       logoSize: 'md',
       menuCase: 'as-typed',
       sticky: true,
+      hideOnScroll: false,
       showSearch: true,
-      // La página /favoritos aún no existe: el icono queda apagado por defecto.
-      showFavorites: false,
+      showFavorites: true,
       showAccount: true,
       mobileMenu: true,
       navItems: [
@@ -429,6 +469,17 @@ export function defaultSiteConfig(): SiteConfig {
         { label: 'HOMBRE', url: '/tienda?fit=men' },
         { label: 'UNISEX', url: '/tienda?fit=unisex' },
         { label: 'KIDS', url: '/tienda?fit=kids' },
+      ],
+    },
+    bottomNav: {
+      enabled: true,
+      hideOnScroll: false,
+      items: [
+        { type: 'home', label: 'Inicio', url: '' },
+        { type: 'shop', label: 'Tienda', url: '' },
+        { type: 'search', label: 'Buscar', url: '' },
+        { type: 'whatsapp', label: 'WhatsApp', url: '' },
+        { type: 'account', label: 'Cuenta', url: '' },
       ],
     },
     footer: {
@@ -478,8 +529,7 @@ export function defaultSiteConfig(): SiteConfig {
     },
     pages: [],
     integrations: {
-      googleAnalyticsId: '',
-      metaPixelId: '',
+      googleTagManagerId: '',
       googleSiteVerification: '',
     },
   };
@@ -646,10 +696,40 @@ function normHeader(v: unknown, d: HeaderConfig): HeaderConfig {
     logoSize: oneOf(v.logoSize, ['sm', 'md', 'lg'] as const, d.logoSize),
     menuCase: oneOf(v.menuCase, ['as-typed', 'uppercase'] as const, d.menuCase),
     sticky: bool(v.sticky, d.sticky),
+    hideOnScroll: bool(v.hideOnScroll, d.hideOnScroll),
     showSearch: bool(v.showSearch, d.showSearch),
     showFavorites: bool(v.showFavorites, d.showFavorites),
     showAccount: bool(v.showAccount, d.showAccount),
     mobileMenu: bool(v.mobileMenu, d.mobileMenu),
+  };
+}
+
+const BOTTOM_NAV_TYPES: readonly BottomNavItemType[] = [
+  'home',
+  'shop',
+  'search',
+  'contact',
+  'whatsapp',
+  'account',
+  'favorites',
+  'link',
+];
+
+function normBottomNav(v: unknown, d: BottomNavConfig): BottomNavConfig {
+  if (!isObj(v)) return d;
+  return {
+    enabled: bool(v.enabled, d.enabled),
+    hideOnScroll: bool(v.hideOnScroll, d.hideOnScroll),
+    items: Array.isArray(v.items)
+      ? list(v.items, MAX_BOTTOM_NAV_ITEMS, (item) => {
+          if (!isObj(item)) return null;
+          const type = oneOf(item.type, BOTTOM_NAV_TYPES, 'link');
+          const label = str(item.label, 20);
+          const url = type === 'link' ? link(item.url) : '';
+          if (!label || (type === 'link' && !url)) return null;
+          return { type, label, url };
+        })
+      : d.items,
   };
 }
 
@@ -753,12 +833,10 @@ function normIntegrations(
   d: IntegrationsConfig,
 ): IntegrationsConfig {
   if (!isObj(v)) return d;
-  const ga = str(v.googleAnalyticsId, 30).toUpperCase();
-  const pixel = str(v.metaPixelId, 30);
+  const gtm = str(v.googleTagManagerId, 20).toUpperCase();
   const verif = str(v.googleSiteVerification, 100);
   return {
-    googleAnalyticsId: /^G-[A-Z0-9]{4,20}$/.test(ga) ? ga : '',
-    metaPixelId: /^\d{8,20}$/.test(pixel) ? pixel : '',
+    googleTagManagerId: /^GTM-[A-Z0-9]{4,12}$/.test(gtm) ? gtm : '',
     googleSiteVerification: /^[A-Za-z0-9_-]{10,100}$/.test(verif) ? verif : '',
   };
 }
@@ -934,6 +1012,7 @@ const NORMALIZERS: {
 } = {
   announcement: normAnnouncement,
   header: normHeader,
+  bottomNav: normBottomNav,
   footer: normFooter,
   home: normHome,
   contact: normContact,

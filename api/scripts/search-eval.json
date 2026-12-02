@@ -1,0 +1,308 @@
+[
+  {
+    "q": "darth vader",
+    "top1": "Darth Vader"
+  },
+  {
+    "q": "darht vader",
+    "top1": "Darth Vader"
+  },
+  {
+    "q": "dart vader",
+    "top1": "Darth Vader"
+  },
+  {
+    "q": "batmn",
+    "top1": "Batman"
+  },
+  {
+    "q": "minnion",
+    "top1": "Minion"
+  },
+  {
+    "q": "aguacte",
+    "top1": "Aguacate"
+  },
+  {
+    "q": "hermez",
+    "top1": "Hermes"
+  },
+  {
+    "q": "julio cezar",
+    "top1": "Julio César"
+  },
+  {
+    "q": "torre eifel",
+    "top1": "Eiffel"
+  },
+  {
+    "q": "gatitoss",
+    "top1": "Gatitos"
+  },
+  {
+    "q": "medussa",
+    "top1": "Medusa"
+  },
+  {
+    "q": "star wars",
+    "top1": "Darth Vader"
+  },
+  {
+    "q": "gatos",
+    "top1": "Gatitos"
+  },
+  {
+    "q": "gato negro",
+    "top1": "Gatitos"
+  },
+  {
+    "q": "colibri",
+    "top1": "Colibrí"
+  },
+  {
+    "q": "torre eiffel",
+    "top1": "Eiffel"
+  },
+  {
+    "q": "paris",
+    "top1": "Eiffel"
+  },
+  {
+    "q": "batman",
+    "top1": "Batman"
+  },
+  {
+    "q": "minion",
+    "top1": "Minion"
+  },
+  {
+    "q": "aguacate",
+    "top1": "Aguacate"
+  },
+  {
+    "q": "yoga",
+    "top1": "Yoga"
+  },
+  {
+    "q": "meditación",
+    "top3": [
+      "Aguacate",
+      "Yoga"
+    ]
+  },
+  {
+    "q": "estatua griega",
+    "top3": [
+      "Hermes",
+      "Medusa",
+      "Angels",
+      "Realistic",
+      "David",
+      "Father"
+    ]
+  },
+  {
+    "q": "mitología",
+    "top3": [
+      "Hermes",
+      "Medusa"
+    ]
+  },
+  {
+    "q": "hermes",
+    "top1": "Hermes"
+  },
+  {
+    "q": "julio cesar",
+    "top1": "Julio César"
+  },
+  {
+    "q": "arcoiris",
+    "top1": "Arcoíris",
+    "catalogOnly": true
+  },
+  {
+    "q": "bancolombia",
+    "top1": "Bancolombia",
+    "catalogOnly": true
+  },
+  {
+    "q": "ropa para bebé",
+    "top3": [
+      "Mameluco"
+    ],
+    "catalogOnly": true
+  },
+  {
+    "q": "rock",
+    "top1": "Rockero",
+    "catalogOnly": true
+  },
+  {
+    "q": "hermano",
+    "top1": "Hermano",
+    "catalogOnly": true
+  },
+  {
+    "q": "silla gamer",
+    "top1": "Gamer"
+  },
+  {
+    "q": "regalo para mi novia",
+    "top3": [
+      "Arcoíris",
+      "Yoga",
+      "Colibrí",
+      "Eiffel"
+    ],
+    "catalogOnly": true
+  },
+  {
+    "q": "camiseta negra",
+    "all3": {
+      "product": "Camiseta Oversize",
+      "color": "Negro"
+    }
+  },
+  {
+    "q": "camiseta oversize gris",
+    "all3": {
+      "product": "Camiseta Oversize",
+      "color": "Gris"
+    }
+  },
+  {
+    "q": "blusón amarillo",
+    "all3": {
+      "product": "Blusón",
+      "color": "Amarillo",
+      "n": 2
+    }
+  },
+  {
+    "q": "crop top blanco",
+    "all3": {
+      "product": "Crop",
+      "color": "Blanco"
+    }
+  },
+  {
+    "q": "playera negra",
+    "all3": {
+      "product": "Camiseta Oversize",
+      "color": "Negro"
+    }
+  },
+  {
+    "q": "remera gris",
+    "all3": {
+      "product": "Camiseta Oversize",
+      "color": "Gris"
+    }
+  },
+  {
+    "q": "blusa amarilla",
+    "all3": {
+      "product": "Blus",
+      "color": "Amarillo",
+      "n": 2
+    }
+  },
+  {
+    "q": "camiseta rosa",
+    "all3": {
+      "product": "Camiseta"
+    }
+  },
+  {
+    "q": "darth vader negro",
+    "top1": "Darth Vader"
+  },
+  {
+    "q": "playera star wars",
+    "top1": "Darth Vader"
+  },
+  {
+    "q": "camiseta roja",
+    "top1": "MENTALITY"
+  },
+  {
+    "q": "blusa de mujer",
+    "all3": {
+      "product": "Blusa",
+      "fit": "women"
+    },
+    "catalogOnly": true
+  },
+  {
+    "q": "ropa de mujer",
+    "all3": {
+      "fit": "women"
+    }
+  },
+  {
+    "q": "ropa de mujer amarilla",
+    "all3": {
+      "fit": "women",
+      "color": "Amarillo"
+    }
+  },
+  {
+    "q": "para hombre",
+    "all3": {
+      "fit": "men"
+    }
+  },
+  {
+    "q": "camiseta de hombre negra",
+    "all3": {
+      "product": "Camiseta",
+      "fit": "men",
+      "color": "Negro"
+    }
+  },
+  {
+    "q": "camiseta negra de mujer",
+    "all3": {
+      "product": "Camiseta",
+      "color": "Negro"
+    }
+  },
+  {
+    "q": "blusones",
+    "all3": {
+      "fit": "women"
+    }
+  },
+  {
+    "q": "blusón para dama",
+    "all3": {
+      "product": "Blusón",
+      "fit": "women"
+    }
+  },
+  {
+    "q": "darth vader para mujer",
+    "top1": "Darth Vader"
+  },
+  {
+    "q": "dinosaurio",
+    "none": true
+  },
+  {
+    "q": "algo de anime",
+    "none": true
+  },
+  {
+    "q": "pokemon",
+    "none": true
+  },
+  {
+    "q": "unicornio",
+    "none": true
+  },
+  {
+    "q": "zapatos deportivos",
+    "none": true
+  }
+]

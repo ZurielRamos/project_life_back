@@ -43,6 +43,8 @@ export class CreateStoreDto {
   @IsOptional() @IsBoolean() isActive?: boolean;
 
   @IsOptional() @IsBoolean() customDesignerEnabled?: boolean;
+  /** Oculta en esta tienda los diseños con copyright. */
+  @IsOptional() @IsBoolean() hideCopyrighted?: boolean;
   @IsOptional() @IsBoolean() showPriceDecimals?: boolean;
 
   @IsOptional() @IsString() @MaxLength(120) title?: string;

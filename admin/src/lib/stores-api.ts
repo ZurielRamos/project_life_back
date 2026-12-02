@@ -1,7 +1,12 @@
 // Llamadas al módulo de tiendas de la API (/api/stores).
 import { apiFetch } from "@/lib/api"
+import { filtersQuery } from "@/lib/designs-api"
 import type {
   CreateStorePayload,
+  DesignFilters,
+  FavoriteInsights,
+  SearchInsights,
+  StoreDesignsPage,
   Store,
   StoreSummary,
   UpdateStorePayload,
@@ -191,4 +196,43 @@ export function sendTestWhatsapp(
     `/stores/${storeId}/notifications/test-whatsapp`,
     { method: "POST", body: { phone } }
   )
+}
+
+/** Diseños de la tienda (paginado, con filtros y estado de publicación). */
+export function listStoreDesigns(
+  storeId: string,
+  filters: DesignFilters,
+  page = { limit: 50, offset: 0 }
+): Promise<StoreDesignsPage> {
+  return apiFetch<StoreDesignsPage>(
+    `/stores/${storeId}/designs${filtersQuery(filters, page)}`
+  )
+}
+
+/** Publica u oculta: los ids indicados o TODOS los del filtro. */
+export function bulkStoreDesigns(
+  storeId: string,
+  body: {
+    action: "publish" | "hide"
+    ids?: string[]
+    filters?: DesignFilters
+  }
+): Promise<{ affected: number }> {
+  return apiFetch<{ affected: number }>(`/stores/${storeId}/designs/bulk`, {
+    method: "POST",
+    body,
+  })
+}
+
+/** Métricas del buscador de la tienda (últimos `days` días). */
+export function getStoreSearchInsights(
+  storeId: string,
+  days = 30
+): Promise<SearchInsights> {
+  return apiFetch<SearchInsights>(`/stores/${storeId}/search-insights?days=${days}`)
+}
+
+/** Diseños más guardados en favoritos de la tienda. */
+export function getStoreFavoriteInsights(storeId: string): Promise<FavoriteInsights> {
+  return apiFetch<FavoriteInsights>(`/stores/${storeId}/favorite-insights`)
 }

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import type { SmartObject } from 'sudomock';
@@ -13,6 +13,11 @@ import {
 import { SearchStorefrontDesignsDto } from './dto/search-storefront-designs.dto';
 import { StoresService } from '../stores/stores.service';
 import type { ProductOverrides } from '../stores/product-overrides';
+import { SearchInsightsService } from '../search/search-insights.service';
+import { SearchService } from '../search/search.service';
+import { ServerTiming } from '../search/server-timing';
+import { hexToFamily, type ColorFamily } from '../search/color-families';
+import { foldText } from '../search/search-text';
 
 /** Un color del producto con todas sus imágenes (renders). */
 export interface StorefrontColor {
@@ -37,6 +42,8 @@ export interface StorefrontSize {
    * Para la guía de tallas pública.
    */
   measurements: Record<string, number>;
+  /** Talla predefinida del producto (la que se muestra seleccionada). */
+  isDefault: boolean;
 }
 
 /** Producto de tienda derivado de un diseño listo. */
@@ -65,8 +72,17 @@ export interface StorefrontProduct {
   brand: string | null;
   /** Descripción de la prenda (no del diseño). */
   productDescription: string | null;
+  /** Producto (prenda) del catálogo: para los intereses del visitante. */
+  productId: string | null;
+  /** Colecciones temáticas del diseño. */
+  collections: { id: string; name: string }[];
+  /** Solo en búsquedas: color pedido que se muestra primero. */
+  highlightColorId?: string | null;
   /** Composición de la tela (solo en el detalle). */
   composition: string | null;
+  /** Tiempo de fabricación sobre pedido, en días (null = no informado). */
+  leadTimeMinDays: number | null;
+  leadTimeMaxDays: number | null;
   /** Instrucciones de cuidado (solo en el detalle). */
   careInstructions: string | null;
   createdAt: string;
@@ -97,6 +113,8 @@ export interface StorefrontListResult {
   total: number;
   limit: number;
   offset: number;
+  /** Solo en búsquedas (primera página): para registrar el clic. */
+  searchId?: string | null;
 }
 
 @Injectable()
@@ -107,7 +125,11 @@ export class StorefrontService {
     private readonly dataSource: DataSource,
     private readonly aiService: AiService,
     private readonly storesService: StoresService,
+    private readonly searchService: SearchService,
+    private readonly searchInsights: SearchInsightsService,
   ) {}
+
+  private readonly logger = new Logger(StorefrontService.name);
 
   /**
    * true si hay que ocultar los diseños con copyright de la tienda pública
@@ -125,8 +147,9 @@ export class StorefrontService {
   private async resolveStoreContext(slug?: string): Promise<{
     scope: string[] | null;
     overrides: ProductOverrides;
+    storeId: string | null;
   }> {
-    if (!slug) return { scope: null, overrides: {} };
+    if (!slug) return { scope: null, overrides: {}, storeId: null };
     const store = await this.storesService.findActiveBySlug(slug);
     if (!store) {
       throw new NotFoundException('Tienda no encontrada');
@@ -134,92 +157,110 @@ export class StorefrontService {
     return {
       scope: await this.storesService.getVisibleDesignIds(store.id),
       overrides: store.productOverrides ?? {},
+      storeId: store.id,
     };
   }
 
   /**
-   * Búsqueda SEMÁNTICA pública de diseños. Embebe la consulta con el mismo
-   * modelo usado al indexar y ordena por distancia coseno (pgvector) contra
-   * los embeddings guardados en `design_embeddings`. Solo devuelve diseños
-   * publicados (status 'ready') y con al menos una imagen lista.
-   *
-   * Resiliente: si el embedding falla (p. ej. sin API key o red caída), cae
-   * a la búsqueda por texto (ILIKE) para no dejar al usuario sin resultados.
+   * Búsqueda pública de diseños: motor híbrido (vectores + texto completo,
+   * ver SearchService). Pagina sobre un ranking estable en caché, para el
+   * scroll infinito. Registra la primera página (consulta, tienda y nº de
+   * resultados; nada del cliente) y devuelve `searchId` para medir clics.
    */
   async search(
     query: SearchStorefrontDesignsDto,
+    timing = new ServerTiming(),
   ): Promise<StorefrontListResult> {
     const limit = query.limit ?? 24;
     const offset = query.offset ?? 0;
     const q = (query.q ?? '').trim();
-
     if (!q) {
       return { items: [], total: 0, limit, offset };
     }
-
-    const { scope, overrides } = await this.resolveStoreContext(query.store);
+    const { scope, overrides, storeId } = await timing.time(
+      'store',
+      this.resolveStoreContext(query.store),
+    );
     if (scope && scope.length === 0) {
       return { items: [], total: 0, limit, offset };
     }
 
-    let embedding: number[] | null = null;
+    let ids: string[];
     try {
-      embedding = await this.aiService.embed(q);
-    } catch {
-      embedding = null;
-    }
-
-    // Fallback a texto si no pudimos generar el vector.
-    if (!embedding) {
+      ids = await this.searchService.rank({
+        q,
+        scope,
+        hideCopyrighted: this.hideCopyrighted(),
+        preferences: { collections: query.pc ?? [], products: query.pp ?? [] },
+        context: storeId ?? 'all',
+        timing,
+      });
+    } catch (err) {
+      // Último recurso: búsqueda simple por texto.
+      this.logger.error('Búsqueda híbrida fallida', err as Error);
       return this.listDesigns({ q, limit, offset, store: query.store });
     }
 
-    const literal = `[${embedding.join(',')}]`;
-
-    // ids de diseños ordenados por similitud (menor distancia coseno primero).
-    const rows: { design_id: string }[] = await this.dataSource.query(
-      `SELECT de.design_id
-         FROM design_embeddings de
-         JOIN designs d ON d.id = de.design_id
-        WHERE de.embedding IS NOT NULL
-          AND d.status = 'ready'
-          AND ($4::boolean = false OR d.has_copyright = false)
-          AND ($3::uuid[] IS NULL OR d.id = ANY($3::uuid[]))
-        ORDER BY de.embedding <=> $1::vector
-        LIMIT $2`,
-      [literal, limit + offset + 50, scope, this.hideCopyrighted()],
-    );
-
-    const orderedIds = rows.map((r) => r.design_id);
-    if (orderedIds.length === 0) {
-      // Sin vecinos: intentamos texto como último recurso.
-      return this.listDesigns({ q, limit, offset, store: query.store });
-    }
-
-    // Cargamos los diseños y preservamos el orden de similitud.
-    const designs = await this.designsRepository.find({
-      where: {
-        id: In(orderedIds),
-        status: 'ready',
-        ...(this.hideCopyrighted() ? { hasCopyright: false } : {}),
-      },
-      relations: { product: true, seo: true, renders: true },
-    });
+    const pageIds = ids.slice(offset, offset + limit);
+    const designs = pageIds.length
+      ? await timing.time(
+          'page',
+          this.designsRepository.find({
+            where: { id: In(pageIds) },
+            relations: { product: true, seo: true, renders: true, collections: true },
+          }),
+        )
+      : [];
     const byId = new Map(designs.map((d) => [d.id, d]));
-
-    const mapped = orderedIds
+    // Color pedido ("camiseta roja"): cada diseño que lo tenga se muestra
+    // en ese color (portada y primer punto) y la ficha se abre en él.
+    const intent = await this.searchService.colorIntent(q);
+    const items = pageIds
       .map((id) => byId.get(id))
       .filter((d): d is Design => !!d)
-      .map((d) => this.toStorefrontProduct(d, overrides))
-      // Solo productos con portada (imagen lista).
-      .filter((p) => p.cover !== null);
+      .map((d) => this.highlightColor(this.toStorefrontProduct(d, overrides), intent));
 
+    const searchId =
+      offset === 0
+        ? await timing.time('log', this.searchInsights.log(storeId, q, ids.length))
+        : null;
+    return { items, total: ids.length, limit, offset, searchId };
+  }
+
+  /**
+   * Pone primero el color pedido (por nombre exacto o, si no, por familia
+   * calculada del hex). Sin coincidencia, el producto queda igual.
+   */
+  private highlightColor(
+    product: StorefrontProduct,
+    intent: { names: string[]; families: ColorFamily[] },
+  ): StorefrontProduct {
+    if (!intent.names.length && !intent.families.length) return product;
+    const colors = product.colors;
+    let index = -1;
+    for (const name of intent.names) {
+      index = colors.findIndex((c) => c.images.length && foldText(c.name ?? '') === name);
+      if (index >= 0) break;
+    }
+    if (index < 0) {
+      for (const family of intent.families) {
+        index = colors.findIndex((c) => c.images.length && hexToFamily(c.hex) === family);
+        if (index >= 0) break;
+      }
+    }
+    if (index < 0) return product;
+    const chosen = colors[index];
     return {
-      items: mapped.slice(offset, offset + limit),
-      total: mapped.length,
-      limit,
-      offset,
+      ...product,
+      colors: [chosen, ...colors.filter((_, i) => i !== index)],
+      cover: chosen.images[0] ?? product.cover,
+      highlightColorId: chosen.id ?? null,
     };
+  }
+
+  /** Clic en un resultado de búsqueda. */
+  recordSearchClick(searchId: string, designId: string, position: number) {
+    return this.searchInsights.click(searchId, designId, position);
   }
 
   /**
@@ -241,10 +282,13 @@ export class StorefrontService {
       .createQueryBuilder('design')
       .leftJoinAndSelect('design.product', 'product')
       .leftJoinAndSelect('design.seo', 'seo')
+      .leftJoinAndSelect('design.collections', 'collection')
       .leftJoinAndSelect('design.renders', 'render', 'render.status = :done', {
         done: 'done',
       })
-      .where('design.status = :ready', { ready: 'ready' });
+      .where('design.status = :ready', { ready: 'ready' })
+      // Nunca un diseño sin SEO (título y slug): sería "Generando…" y sin ficha.
+      .andWhere("seo.slug IS NOT NULL AND seo.slug <> ''");
 
     if (this.hideCopyrighted()) {
       qb.andWhere('design.has_copyright = false');
@@ -345,6 +389,7 @@ export class StorefrontService {
       .leftJoinAndSelect('product.photoSessions', 'session')
       .leftJoinAndSelect('session.mockups', 'mockup')
       .leftJoinAndSelect('design.seo', 'seo')
+      .leftJoinAndSelect('design.collections', 'collection')
       .leftJoinAndSelect('design.renders', 'render', 'render.status = :done', {
         done: 'done',
       })
@@ -418,6 +463,7 @@ export class StorefrontService {
           label: so?.label ?? s.labelName,
           priceCents: so?.priceCents ?? s.priceCents ?? null,
           measurements: s.measurements ?? {},
+          isDefault: s.isDefault === true,
         };
       });
 
@@ -439,7 +485,14 @@ export class StorefrontService {
       sizeChartUnit: product?.sizeChartUnit ?? null,
       brand: ov.brand ?? product?.brand ?? null,
       productDescription: ov.description ?? product?.description ?? null,
+      productId: product?.id ?? null,
+      collections: (design.collections ?? []).map((c) => ({
+        id: c.id,
+        name: c.name,
+      })),
       composition: ov.composition ?? product?.composition ?? null,
+      leadTimeMinDays: product?.leadTimeMinDays ?? null,
+      leadTimeMaxDays: product?.leadTimeMaxDays ?? null,
       careInstructions: ov.careInstructions ?? product?.careInstructions ?? null,
       createdAt:
         design.createdAt instanceof Date

@@ -12,6 +12,10 @@ import { DesignImportsService } from './bulk/design-imports.service';
 import { DesignImportItem } from './bulk/entities/design-import-item.entity';
 import { DesignImport } from './bulk/entities/design-import.entity';
 import { ColorRankingService } from './colors/color-ranking.service';
+import { Collection } from './collections/collection.entity';
+import { CollectionsController } from './collections/collections.controller';
+import { CollectionsService } from './collections/collections.service';
+import { SearchModule } from '../search/search.module';
 import { DesignsController } from './designs.controller';
 import { DesignsProcessor } from './designs.processor';
 import { DESIGN_QUEUE } from './designs.queue';
@@ -31,19 +35,26 @@ import { Design } from './entities/design.entity';
       Product,
       PrintArea,
       PrintAreaCompatibility,
+      Collection,
     ]),
     TypeOrmModule.forFeature([DesignImport, DesignImportItem]),
     BullModule.registerQueue({ name: DESIGN_QUEUE }),
     BullModule.registerQueue({ name: DESIGN_IMPORT_QUEUE }),
     FontsModule,
+    SearchModule,
   ],
-  controllers: [DesignsController, DesignImportsController],
+  controllers: [
+    DesignsController,
+    DesignImportsController,
+    CollectionsController,
+  ],
   providers: [
     DesignsService,
     DesignsProcessor,
     DesignImportsService,
     DesignImportsProcessor,
     ColorRankingService,
+    CollectionsService,
   ],
   exports: [DesignsService],
 })

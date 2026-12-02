@@ -15,12 +15,21 @@ import { ZipArchive } from 'archiver';
 import { AiService, type GeneratedSeo } from '../ai/ai.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { FontsService } from '../fonts/fonts.service';
+import { enqueueCollectionsBackfill } from './collections/collections.controller';
+import { CollectionsService } from './collections/collections.service';
+import { SearchIndexService } from '../search/search-index.service';
 import { SudomockService } from '../sudomock/sudomock.service';
 import { PhotoSession } from '../products/entities/photo-session.entity';
 import { PrintAreaCompatibility } from '../products/entities/print-area-compatibility.entity';
 import { Product } from '../products/entities/product.entity';
 import { SessionMockup } from '../products/entities/session-mockup.entity';
 import { DESIGN_QUEUE, type DesignJob } from './designs.queue';
+import {
+  DESIGN_LIST_COLUMNS,
+  designFilterSql,
+  type DesignListRow,
+} from './design-filters';
+import { ListDesignsDto } from './dto/list-designs.dto';
 import {
   GenerateDesignDto,
   type GeneratePlacementDto,
@@ -60,6 +69,12 @@ interface DesignSource {
 /** Color objetivo de un render (null = sin color). */
 type ColorTarget = { id: string; name: string; hex: string } | null;
 
+/** Aviso en el admin mientras un diseño listo no tiene SEO. */
+const SEO_PENDING_PREFIX = 'Sin SEO';
+const SEO_PENDING_MESSAGE = `${SEO_PENDING_PREFIX}: no se publica en las tiendas hasta generarlo (reintentando)`;
+/** Esperas entre reintentos del SEO: 1 min, 5 min, 30 min, 2 h, 6 h. */
+const SEO_RETRY_DELAYS_MS = [60_000, 300_000, 1_800_000, 7_200_000, 21_600_000];
+
 /** Opciones internas de generación (no expuestas por HTTP). */
 export interface GenerateOptions {
   seoHints?: string | null;
@@ -96,7 +111,10 @@ export interface PreviewResult {
 export interface DesignSummary {
   id: string;
   name: string;
+  code: string | null;
   status: Design['status'];
+  hasCopyright: boolean;
+  collections: { id: string; name: string }[];
   /** Producto base del diseño (para filtrar por producto). */
   productId: string;
   productName: string | null;
@@ -104,8 +122,29 @@ export interface DesignSummary {
   coverImageUrl: string | null;
   /** true si algún placement tiene SVG fuente (diseño editable). */
   editable: boolean;
+  /** Sin SEO no se publica en las tiendas. */
+  hasSeo: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** Fila de listado (SQL) -> resumen de diseño. */
+export function toDesignSummary(r: DesignListRow): DesignSummary {
+  return {
+    id: r.id,
+    name: r.name,
+    code: r.code,
+    status: r.status,
+    hasCopyright: r.has_copyright,
+    collections: r.collections ?? [],
+    productId: r.product_id,
+    productName: r.product_name,
+    coverImageUrl: r.cover,
+    editable: r.editable,
+    hasSeo: r.has_seo,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
 }
 
 /** Resultado de rasterizar una plantilla SVG (imagen + fuente SVG). */
@@ -144,6 +183,8 @@ export class DesignsService implements OnModuleInit {
     private readonly sudomockService: SudomockService,
     private readonly configService: ConfigService,
     private readonly fontsService: FontsService,
+    private readonly collectionsService: CollectionsService,
+    private readonly searchIndex: SearchIndexService,
   ) {}
 
   /**
@@ -867,12 +908,81 @@ export class DesignsService implements OnModuleInit {
     } catch (err) {
       this.logger.error('Error en backfill de códigos de diseño', err as Error);
     }
+    // Diseños listos que se quedaron sin SEO (no se publican hasta tenerlo).
+    void this.retryMissingSeo().catch(() => undefined);
+    // Colecciones de los diseños existentes que no tienen (en segundo plano).
+    void enqueueCollectionsBackfill(this.designQueue).catch(() => undefined);
     // Hash de imágenes de diseños existentes, sin bloquear el arranque.
     void this.backfillImageHashes().catch((err) =>
       this.logger.warn(
         `Backfill de hashes de imagen: ${(err as Error).message}`,
       ),
     );
+  }
+
+  /**
+   * Reintenta generar el SEO de un diseño listo que se quedó sin él (la IA
+   * falló). Mientras tanto no se publica. Con esperas crecientes; tras el
+   * último intento queda el aviso en el admin (Regenerar SEO a mano).
+   */
+  async retrySeo(designId: string, attempt: number): Promise<void> {
+    const design = await this.designsRepository.findOne({
+      where: { id: designId },
+      relations: { seo: true, renders: true, product: true },
+    });
+    if (!design || design.status !== 'ready' || design.seo) return;
+    const images = (design.renders ?? [])
+      .filter((r) => r.status === 'done' && r.imageUrl)
+      .sort((a, b) => a.position - b.position)
+      .map((r) => r.imageUrl!);
+    const full = await this.findOne(designId);
+    const seo = await this.generateAndSaveSeo(full, images, design.seoHints);
+    if (seo) {
+      await this.collectionsService.autoAssign(designId);
+      await this.searchIndex.enqueue([designId]).catch(() => undefined);
+      const rest = (design.errorMessage ?? '')
+        .split(' · ')
+        .filter((m) => m && !m.startsWith(SEO_PENDING_PREFIX))
+        .join(' · ');
+      await this.designsRepository.update(designId, { errorMessage: rest || null });
+      this.logger.log(`SEO generado en el reintento ${attempt} del diseño ${designId}`);
+      return;
+    }
+    if (attempt < SEO_RETRY_DELAYS_MS.length) {
+      await this.scheduleSeoRetry(designId, attempt + 1);
+    } else {
+      this.logger.error(
+        `Diseño ${designId} sin SEO tras ${attempt} intentos: no se publica hasta regenerarlo`,
+      );
+    }
+  }
+
+  private async scheduleSeoRetry(designId: string, attempt: number): Promise<void> {
+    await this.designQueue
+      .add(
+        'seo-retry',
+        { type: 'seo-retry', designId, attempt },
+        {
+          delay: SEO_RETRY_DELAYS_MS[Math.min(attempt, SEO_RETRY_DELAYS_MS.length) - 1],
+          jobId: `seo-retry-${designId}-${attempt}`,
+          removeOnComplete: true,
+          removeOnFail: true,
+        },
+      )
+      .catch(() => undefined);
+  }
+
+  /** Al arrancar: reintenta el SEO de los diseños listos que no lo tienen. */
+  private async retryMissingSeo(): Promise<void> {
+    const rows: { id: string }[] = await this.dataSource.query(
+      `SELECT d.id FROM designs d
+        WHERE d.status = 'ready'
+          AND NOT EXISTS (SELECT 1 FROM design_seo s WHERE s.design_id = d.id)`,
+    );
+    for (const { id } of rows) await this.scheduleSeoRetry(id, 1);
+    if (rows.length) {
+      this.logger.warn(`${rows.length} diseño(s) listos sin SEO: reintentando`);
+    }
   }
 
   private hashingImages = false;
@@ -947,33 +1057,31 @@ export class DesignsService implements OnModuleInit {
   }
 
   /**
-   * Listado resumido para la grilla de diseños: incluye la portada (primer
-   * render logrado) y si el diseño es editable (tiene algún SVG fuente).
+   * Listado paginado y filtrado para la grilla de diseños: portada (primer
+   * render logrado), si es editable (tiene SVG fuente) y colecciones.
    */
-  async findAll(): Promise<DesignSummary[]> {
-    const designs = await this.designsRepository.find({
-      relations: { product: true, renders: true, placements: true },
-      order: { createdAt: 'DESC' },
-    });
-
-    return designs.map((d) => {
-      const renders = [...(d.renders ?? [])].sort(
-        (a, b) => a.position - b.position,
-      );
-      const cover = renders.find((r) => r.status === 'done' && r.imageUrl);
-      const editable = (d.placements ?? []).some((p) => !!p.svgUrl);
-      return {
-        id: d.id,
-        name: d.name,
-        status: d.status,
-        productId: d.productId,
-        productName: d.product?.name ?? null,
-        coverImageUrl: cover?.imageUrl ?? null,
-        editable,
-        createdAt: d.createdAt,
-        updatedAt: d.updatedAt,
-      };
-    });
+  async findPage(
+    query: ListDesignsDto,
+  ): Promise<{ items: DesignSummary[]; total: number }> {
+    const params: unknown[] = [];
+    const where = designFilterSql(query, params);
+    const limit = query.limit ?? 48;
+    const offset = query.offset ?? 0;
+    params.push(limit, offset);
+    const rows: DesignListRow[] = await this.dataSource.query(
+      `SELECT ${DESIGN_LIST_COLUMNS}, count(*) OVER() AS total
+         FROM designs d
+         JOIN products p ON p.id = d.product_id
+         LEFT JOIN design_seo s ON s.design_id = d.id
+        WHERE ${where}
+        ORDER BY d.created_at DESC
+        LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    );
+    return {
+      total: Number(rows[0]?.total ?? 0),
+      items: rows.map((r) => toDesignSummary(r)),
+    };
   }
 
   /** Estado ligero para polling (sin cargar todo el producto). */
@@ -1013,6 +1121,7 @@ export class DesignsService implements OnModuleInit {
         placements: true,
         renders: true,
         seo: true,
+        collections: true,
       },
     });
     if (!design) {
@@ -1054,6 +1163,13 @@ export class DesignsService implements OnModuleInit {
   async remove(id: string): Promise<void> {
     const design = await this.findOne(id);
     await this.designsRepository.remove(design);
+    // Índice de búsqueda: tablas sin FK (fuera de TypeORM).
+    await this.dataSource
+      .query(`DELETE FROM design_embeddings WHERE design_id = $1`, [id])
+      .catch(() => undefined);
+    await this.dataSource
+      .query(`DELETE FROM design_search WHERE design_id = $1`, [id])
+      .catch(() => undefined);
   }
 
   /** Sube una imagen de diseño a Cloudinary y devuelve sus datos. */
@@ -1488,13 +1604,19 @@ export class DesignsService implements OnModuleInit {
     const done = renders.filter((r) => r.status === 'done');
     const failed = renders.filter((r) => r.status === 'failed');
 
-    // Genera SEO con las imágenes de los renders logrados.
+    // Genera SEO con las imágenes de los renders logrados y, con él, las
+    // colecciones temáticas (best-effort: no bloquea el estado final).
+    let seoOk = false;
     if (done.length > 0) {
-      await this.generateAndSaveSeo(
+      const seo = await this.generateAndSaveSeo(
         design,
         done.map((r) => r.imageUrl!).filter(Boolean),
         design.seoHints,
       );
+      seoOk = !!seo;
+      if (seo) await this.collectionsService.autoAssign(designId);
+      // Índice de búsqueda con el SEO y las colecciones ya definitivos.
+      await this.searchIndex.enqueue([designId]).catch(() => undefined);
     }
 
     // Estado final.
@@ -1504,6 +1626,11 @@ export class DesignsService implements OnModuleInit {
       status = 'ready';
       if (failed.length > 0) {
         errorMessage = `${failed.length} de ${renders.length} renders fallaron`;
+      }
+      if (!seoOk) {
+        // Sin SEO no se publica en ninguna tienda; se reintenta solo.
+        errorMessage = [SEO_PENDING_MESSAGE, errorMessage].filter(Boolean).join(' · ');
+        await this.scheduleSeoRetry(designId, 1);
       }
     } else {
       status = 'failed';
@@ -1742,7 +1869,9 @@ export class DesignsService implements OnModuleInit {
     const result = await this.sudomockService.renderPsdMockup(accountId, {
       mockupId: mockup.sudomockUuid,
       smartObjects: [...colorInputs, ...designInputs],
-      exportOptions: { imageFormat: 'webp', imageSize: 1024 },
+      // 2048 px de ancho: cubre lo recomendado por Merchant (≥1500) y deja
+      // margen para derivar variantes (OG, JSON-LD) con Cloudinary.
+      exportOptions: { imageFormat: 'webp', imageSize: 2048 },
     });
     const uploaded = await this.cloudinaryService.uploadFromUrl(result.url, {
       folder: 'kult/renders',
@@ -1801,6 +1930,15 @@ export class DesignsService implements OnModuleInit {
       throw new BadRequestException(
         'No se pudo generar el SEO. Revisa la configuración de IA.',
       );
+    }
+    await this.searchIndex.enqueue([id]).catch(() => undefined);
+    // Con SEO ya se puede publicar: quita el aviso de "Sin SEO".
+    if (design.errorMessage?.includes(SEO_PENDING_PREFIX)) {
+      const rest = design.errorMessage
+        .split(' · ')
+        .filter((m) => m && !m.startsWith(SEO_PENDING_PREFIX))
+        .join(' · ');
+      await this.designsRepository.update(id, { errorMessage: rest || null });
     }
     return seo;
   }
@@ -1866,21 +2004,8 @@ export class DesignsService implements OnModuleInit {
       });
     }
 
-    // Embedding de la descripción. Se guarda en design_embeddings, una tabla
-    // que TypeORM NO conoce (sin entidad), para que `synchronize` no la toque.
-    try {
-      const embedding = await this.aiService.embed(generated.description);
-      const literal = `[${embedding.join(',')}]`;
-      await this.dataSource.query(
-        `INSERT INTO design_embeddings (design_id, embedding, updated_at)
-         VALUES ($1, $2::vector, now())
-         ON CONFLICT (design_id)
-         DO UPDATE SET embedding = EXCLUDED.embedding, updated_at = now()`,
-        [design.id, literal],
-      );
-    } catch {
-      // Si el embedding falla, dejamos el SEO sin vector (búsqueda degradada).
-    }
+    // El índice de búsqueda (vector + texto) lo actualiza SearchIndexService
+    // después del SEO y las colecciones (ver finalizeDesign / regenerateSeo).
 
     return {
       title: generated.title,

@@ -52,6 +52,12 @@ export class ProductSize {
   @Column({ type: 'jsonb', default: () => "'{}'" })
   measurements: Record<string, number>;
 
+  /**
+   * Talla predefinida: la que se muestra seleccionada en la ficha y cuyo
+   * precio se usa como precio de la oferta (SEO). A lo sumo una por producto.
+   */
+  @Column({ name: 'is_default', type: 'boolean', default: false })
+  isDefault: boolean;
   /** Posición dentro del listado de tallas (0-based). */
   @Column({ type: 'int', default: 0 })
   position: number;

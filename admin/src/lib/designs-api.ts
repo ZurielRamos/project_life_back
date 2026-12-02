@@ -1,11 +1,14 @@
 // Llamadas al módulo de diseños de la API.
 import { ApiError, apiFetch, getToken, notifyUnauthorized } from "@/lib/api"
 import type {
+  CollectionRef,
   Design,
+  DesignFilters,
   DesignSeoView,
   DesignStatusView,
   DesignSummary,
   GenerateDesignPayload,
+  Page,
   PreviewDesignPayload,
   PreviewResult,
   RankedColor,
@@ -16,8 +19,38 @@ import type {
   UploadedImage,
 } from "@/types/api"
 
-export function listDesigns(): Promise<DesignSummary[]> {
-  return apiFetch<DesignSummary[]>("/designs")
+/** Query string de filtros + paginación (omite los vacíos). */
+export function filtersQuery(
+  filters: DesignFilters,
+  page?: { limit: number; offset: number }
+): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries({ ...filters, ...page })) {
+    if (value !== undefined && value !== null && value !== "") {
+      params.set(key, String(value))
+    }
+  }
+  const qs = params.toString()
+  return qs ? `?${qs}` : ""
+}
+
+/** Listado paginado y filtrado de diseños. */
+export function listDesigns(
+  filters: DesignFilters = {},
+  page = { limit: 48, offset: 0 }
+): Promise<Page<DesignSummary>> {
+  return apiFetch<Page<DesignSummary>>(`/designs${filtersQuery(filters, page)}`)
+}
+
+/** Reemplaza las colecciones del diseño (por nombre; crea las nuevas). */
+export function setDesignCollections(
+  id: string,
+  names: string[]
+): Promise<CollectionRef[]> {
+  return apiFetch<CollectionRef[]>(`/designs/${id}/collections`, {
+    method: "PUT",
+    body: { names },
+  })
 }
 
 export function getDesign(id: string): Promise<Design> {

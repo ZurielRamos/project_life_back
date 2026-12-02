@@ -233,6 +233,27 @@ export class ProductsService {
     if (dto.careInstructions !== undefined) {
       product.careInstructions = dto.careInstructions ?? null;
     }
+    if (
+      dto.leadTimeMinDays !== undefined ||
+      dto.leadTimeMaxDays !== undefined
+    ) {
+      const min =
+        dto.leadTimeMinDays !== undefined
+          ? dto.leadTimeMinDays
+          : product.leadTimeMinDays;
+      const max =
+        dto.leadTimeMaxDays !== undefined
+          ? dto.leadTimeMaxDays
+          : product.leadTimeMaxDays;
+      if (min != null && max != null && min > max) {
+        throw new BadRequestException(
+          'El tiempo mínimo de fabricación no puede superar al máximo',
+        );
+      }
+      // Con un solo extremo, se usa el mismo valor en ambos.
+      product.leadTimeMinDays = min ?? max ?? null;
+      product.leadTimeMaxDays = max ?? min ?? null;
+    }
     if (dto.fit !== undefined) {
       if (dto.fit) {
         const fitExists = await this.fitsRepository.exist({
@@ -306,6 +327,8 @@ export class ProductsService {
     await this.findOne(id); // valida existencia
     await this.sizesRepository.delete({ productId: id });
     if (dto.sizes.length) {
+      // A lo sumo una talla predefinida: se respeta la primera marcada.
+      const defaultIndex = dto.sizes.findIndex((s) => s.isDefault === true);
       const rows = dto.sizes.map((input, index) =>
         this.sizesRepository.create({
           productId: id,
@@ -313,6 +336,7 @@ export class ProductsService {
           labelName: input.labelName ?? null,
           priceCents: input.priceCents ?? null,
           measurements: this.sanitizeMeasurements(input.measurements),
+          isDefault: index === defaultIndex,
           position: index,
         }),
       );

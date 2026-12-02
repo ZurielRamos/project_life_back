@@ -18,6 +18,7 @@ import { PermissionsGuard } from './modules/auth/guards/permissions.guard';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { AiModule } from './modules/ai/ai.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { FavoritesModule } from './modules/favorites/favorites.module';
 import { DesignsModule } from './modules/designs/designs.module';
 import { FitCategoriesModule } from './modules/fit-categories/fit-categories.module';
 import { FontsModule } from './modules/fonts/fonts.module';
@@ -113,6 +114,7 @@ import { UsersModule } from './modules/users/users.module';
     DesignsModule,
     StorefrontModule,
     CustomersModule,
+    FavoritesModule,
     SettingsModule,
     StoresModule,
     SeedModule,

@@ -25,6 +25,7 @@ import type {
 } from "@/types/api"
 import { AppHeader } from "@/components/app-header"
 import { Button } from "@/components/ui/button"
+import { DesignCollectionsEditor } from "@/components/designs/design-collections-editor"
 import { RegenerateSeoDialog } from "@/components/designs/regenerate-seo-dialog"
 
 /** Milisegundos entre consultas de estado mientras se genera. */
@@ -355,6 +356,14 @@ export function DesignDetailPage() {
           })}
         </div>
       )}
+
+      <DesignCollectionsEditor
+        designId={design.id}
+        value={design.collections ?? []}
+        onChange={(collections) =>
+          setDesign((prev) => (prev ? { ...prev, collections } : prev))
+        }
+      />
 
       {/* SEO generado por IA */}
       {seo && (

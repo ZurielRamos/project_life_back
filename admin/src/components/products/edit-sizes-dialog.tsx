@@ -27,6 +27,8 @@ interface SizeRow {
   labelName: string
   /** Precio por talla en unidades de moneda (vacío = usar precio base). */
   price: string
+  /** Talla predefinida (solo una). */
+  isDefault: boolean
   measurements: Record<string, string>
 }
 
@@ -43,6 +45,7 @@ export function EditSizesDialog({
       name: s.name,
       labelName: s.labelName ?? "",
       price: s.priceCents != null ? (s.priceCents / 100).toString() : "",
+      isDefault: s.isDefault === true,
       measurements: Object.fromEntries(
         Object.entries(s.measurements).map(([k, v]) => [k, String(v)])
       ),
@@ -55,7 +58,7 @@ export function EditSizesDialog({
   function addRow() {
     setRows((prev) => [
       ...prev,
-      { name: "", labelName: "", price: "", measurements: {} },
+      { name: "", labelName: "", price: "", isDefault: false, measurements: {} },
     ])
   }
 
@@ -69,6 +72,9 @@ export function EditSizesDialog({
     )
   }
 
+  function setDefault(index: number) {
+    setRows((prev) => prev.map((r, i) => ({ ...r, isDefault: i === index })))
+  }
   function setMeasurement(index: number, col: string, value: string) {
     setRows((prev) =>
       prev.map((r, i) =>
@@ -131,6 +137,7 @@ export function EditSizesDialog({
               labelName: r.labelName.trim() || undefined,
               priceCents,
               measurements,
+              isDefault: r.isDefault,
             }
           }),
       })
@@ -154,7 +161,9 @@ export function EditSizesDialog({
           <DialogTitle>Tallas y size chart</DialogTitle>
           <DialogDescription>
             Define las tallas, su nombre de etiqueta y las medidas por
-            dimensión.
+            dimensión. La talla predefinida es la que aparece seleccionada en
+            la tienda y cuyo precio (o el general, si no tiene) se publica
+            como precio del producto en buscadores.
           </DialogDescription>
         </DialogHeader>
 
@@ -237,6 +246,9 @@ export function EditSizesDialog({
             <table className="w-full border-collapse text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-neutral-500">
+                  <th className="p-2 font-medium">
+                    Predefinida
+                  </th>
                   <th className="p-2 font-medium">Talla</th>
                   <th className="p-2 font-medium">Etiqueta</th>
                   <th className="p-2 font-medium">
@@ -256,6 +268,16 @@ export function EditSizesDialog({
               <tbody>
                 {rows.map((row, index) => (
                   <tr key={index} className="border-b">
+                    <td className="p-1.5 text-center">
+                      <input
+                        type="radio"
+                        name="default-size"
+                        checked={row.isDefault}
+                        onChange={() => setDefault(index)}
+                        aria-label={`Talla predefinida: ${row.name || index + 1}`}
+                        className="size-4 accent-neutral-900"
+                      />
+                    </td>
                     <td className="p-1.5">
                       <Input
                         value={row.name}

@@ -15,27 +15,18 @@ export function IntegrationsEditor({ value, onChange }: Props) {
   return (
     <div className="flex flex-col gap-6">
       <Card
-        title="Analítica y publicidad"
-        description="Se cargan en todas las páginas de la tienda. Deja vacío lo que no uses."
+        title="Google Tag Manager"
+        description="Es la única vía para cargar analítica y publicidad (Google Analytics, Meta Pixel, etc.). Se carga en todas las páginas sin bloquear el render."
       >
         <TextField
-          label="Google Analytics 4 (ID de medición)"
-          value={value.googleAnalyticsId}
-          onChange={(googleAnalyticsId) => set({ googleAnalyticsId })}
-          placeholder="G-XXXXXXXXXX"
-          maxLength={30}
-          hint="Lo encuentras en Analytics → Administrar → Flujos de datos."
-        />
-        <TextField
-          label="Meta Pixel (ID del píxel)"
-          value={value.metaPixelId}
-          onChange={(metaPixelId) => set({ metaPixelId })}
-          placeholder="123456789012345"
-          maxLength={30}
-          hint="Solo números. Lo encuentras en el Administrador de eventos de Meta."
+          label="ID del contenedor"
+          value={value.googleTagManagerId ?? ""}
+          onChange={(googleTagManagerId) => set({ googleTagManagerId })}
+          placeholder="GTM-XXXXXXX"
+          maxLength={20}
+          hint="Lo encuentras en tagmanager.google.com. Configura Analytics, Pixel y demás etiquetas dentro del contenedor."
         />
       </Card>
-
       <Card
         title="Verificación del sitio"
         description="Para demostrar a Google que eres el dueño de la tienda."

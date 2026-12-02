@@ -60,6 +60,12 @@ export function EditAttributesDialog({
   const [careInstructions, setCareInstructions] = useState(
     product.careInstructions ?? ""
   )
+  const [leadMin, setLeadMin] = useState(
+    product.leadTimeMinDays != null ? String(product.leadTimeMinDays) : ""
+  )
+  const [leadMax, setLeadMax] = useState(
+    product.leadTimeMaxDays != null ? String(product.leadTimeMaxDays) : ""
+  )
   const [fit, setFit] = useState<ProductFit | "">(product.fit ?? "")
   // Categoría del ajuste elegida para el producto.
   const [fitCategoryId, setFitCategoryId] = useState<string | "">(
@@ -198,6 +204,8 @@ export function EditAttributesDialog({
       category: category.trim(),
       composition: composition.trim(),
       careInstructions: careInstructions.trim(),
+      leadTimeMinDays: leadMin.trim() !== "" ? Number(leadMin) : null,
+      leadTimeMaxDays: leadMax.trim() !== "" ? Number(leadMax) : null,
       ...(fit ? { fit } : {}),
       // La categoría se envía solo si hay un ajuste; null la limpia.
       fitCategoryId: fit && fitCategoryId ? fitCategoryId : null,
@@ -298,6 +306,39 @@ export function EditAttributesDialog({
               maxLength={1000}
               className="border-input focus-visible:border-ring focus-visible:ring-ring/50 w-full resize-none rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
             />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="lead-min">Tiempo de fabricación (días)</Label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="lead-min"
+                type="number"
+                min={0}
+                max={365}
+                step={1}
+                value={leadMin}
+                onChange={(e) => setLeadMin(e.target.value)}
+                placeholder="Mín."
+                className="w-24"
+              />
+              <span className="text-sm text-neutral-500">a</span>
+              <Input
+                id="lead-max"
+                type="number"
+                min={0}
+                max={365}
+                step={1}
+                value={leadMax}
+                onChange={(e) => setLeadMax(e.target.value)}
+                placeholder="Máx."
+                className="w-24"
+                aria-label="Tiempo de fabricación máximo (días)"
+              />
+            </div>
+            <p className="text-xs text-neutral-500">
+              Todo se fabrica sobre pedido. Se muestra en la ficha y se
+              publica en buscadores. Vacío = no informar.
+            </p>
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="grid gap-2">

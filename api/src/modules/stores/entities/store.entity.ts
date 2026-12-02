@@ -158,6 +158,26 @@ export class Store {
   })
   productOverrides: ProductOverrides;
 
+  /**
+   * Oculta en esta tienda todos los diseños marcados con copyright (además
+   * del interruptor global HIDE_COPYRIGHTED_DESIGNS).
+   */
+  @Column({ name: 'hide_copyrighted', type: 'boolean', default: false })
+  hideCopyrighted: boolean;
+
+  /**
+   * Diseños ocultos a mano en productos con "todos los diseños" (las
+   * excepciones). Se gestiona por SQL; no se carga con la tienda.
+   */
+  @ManyToMany(() => Design)
+  @JoinTable({
+    name: 'store_design_exclusions',
+    joinColumn: { name: 'store_id', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'design_id', referencedColumnName: 'id' },
+  })
+  excludedDesigns: Design[];
+
+  /** Diseños elegidos uno a uno (productos en modo "solo los elegidos"). */
   @ManyToMany(() => Design)
   @JoinTable({
     name: 'store_designs',

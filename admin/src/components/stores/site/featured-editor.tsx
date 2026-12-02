@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -10,22 +11,20 @@ import { AlertCircle, Hand, Info, Loader2, Minus, Plus, Wand2 } from "lucide-rea
 
 import { cn } from "@/lib/utils"
 import { SortableList } from "@/components/ui/sortable"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 
 import { apiFetch, ApiError } from "@/lib/api"
-import { listDesigns } from "@/lib/designs-api"
+import { listStoreDesigns } from "@/lib/stores-api"
 import { listFits } from "@/lib/fit-categories-api"
 import { listProducts } from "@/lib/products-api"
 import type {
-  DesignSummary,
   FeaturedSection,
   FeaturedSort,
   Fit,
   ProductSummary,
+  StoreDesignItem,
 } from "@/types/api"
-import {
-  CatalogPicker,
-  type CatalogItem,
-} from "@/components/stores/catalog-picker"
 
 import {
   FieldRow,
@@ -86,10 +85,9 @@ interface PreviewItem {
 
 /** Catálogo de la tienda para los filtros y la selección manual. */
 function useStoreCatalog() {
-  const { storeProductIds, storeDesignIds } = useContext(SiteEditorContext)
+  const { storeProductIds } = useContext(SiteEditorContext)
   const [fits, setFits] = useState<Fit[]>([])
   const [products, setProducts] = useState<ProductSummary[]>([])
-  const [designs, setDesigns] = useState<DesignSummary[]>([])
 
   useEffect(() => {
     let active = true
@@ -97,12 +95,10 @@ function useStoreCatalog() {
     void Promise.all([
       listFits().catch(() => [] as Fit[]),
       listProducts().catch(() => [] as ProductSummary[]),
-      listDesigns().catch(() => [] as DesignSummary[]),
-    ]).then(([f, p, d]) => {
+    ]).then(([f, p]) => {
       if (!active) return
       setFits(f)
       setProducts(p)
-      setDesigns(d)
     })
     return () => {
       active = false
@@ -111,18 +107,9 @@ function useStoreCatalog() {
 
   return useMemo(() => {
     const productSet = new Set(storeProductIds ?? [])
-    const designSet = new Set(storeDesignIds ?? [])
     const storeProducts = products.filter((p) => productSet.has(p.id))
-    // Solo diseños que la tienda muestra: publicados en ella, terminados y
-    // sobre un producto que la tienda también publica.
-    const storeDesigns = designs.filter(
-      (d) =>
-        designSet.has(d.id) &&
-        d.status === "ready" &&
-        productSet.has(d.productId)
-    )
-    return { fits, storeProducts, storeDesigns }
-  }, [fits, products, designs, storeProductIds, storeDesignIds])
+    return { fits, storeProducts }
+  }, [fits, products, storeProductIds])
 }
 
 /** Resultado en vivo de la configuración, desde el catálogo público. */
@@ -254,32 +241,80 @@ function ResultsPreview({ section }: { section: FeaturedSection }) {
   )
 }
 
-/** Diseños elegidos a mano: selector + lista ordenable. */
+/** Diseños elegidos a mano: buscador (en el servidor) + lista ordenable. */
 function ManualPicker({
   section,
   onChange,
-  designs,
 }: {
   section: FeaturedSection
   onChange: (s: FeaturedSection) => void
-  designs: DesignSummary[]
 }) {
-  const byId = useMemo(() => new Map(designs.map((d) => [d.id, d])), [designs])
-  const items = useMemo<CatalogItem[]>(
-    () =>
-      designs.map((d) => ({
-        id: d.id,
-        name: d.name,
-        subtitle: d.productName,
-        imageUrl: d.coverImageUrl,
-      })),
-    [designs]
-  )
-  // Ids que ya no están publicados en la tienda se conservan pero se avisan.
+  const { storeId } = useContext(SiteEditorContext)
   const selected = section.designIds
-  const missing = selected.filter((id) => !byId.has(id)).length
   const setIds = (designIds: string[]) =>
     onChange({ ...section, designIds: designIds.slice(0, MAX_FEATURED) })
+
+  // Detalle de los elegidos (solo los que siguen publicados en la tienda).
+  const [byId, setById] = useState<Map<string, StoreDesignItem>>(new Map())
+  const selectedKey = selected.join(",")
+  useEffect(() => {
+    if (!storeId || selected.length === 0) {
+      setById(new Map())
+      return
+    }
+    let active = true
+    listStoreDesigns(storeId, { ids: selected, state: "published" }, { limit: 100, offset: 0 })
+      .then((page) => active && setById(new Map(page.items.map((d) => [d.id, d]))))
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeId, selectedKey])
+
+  // Buscador de diseños publicados en la tienda.
+  const [query, setQuery] = useState("")
+  const [debounced, setDebounced] = useState("")
+  const [results, setResults] = useState<StoreDesignItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), 300)
+    return () => clearTimeout(t)
+  }, [query])
+  const search = useCallback(
+    async (offset: number) => {
+      if (!storeId) return
+      setLoading(true)
+      try {
+        const page = await listStoreDesigns(
+          storeId,
+          { q: debounced || undefined, state: "published" },
+          { limit: 24, offset }
+        )
+        setTotal(page.total)
+        setResults((prev) => (offset === 0 ? page.items : [...prev, ...page.items]))
+      } catch {
+        /* sin permiso o error: la lista queda vacía */
+      } finally {
+        setLoading(false)
+      }
+    },
+    [storeId, debounced]
+  )
+  useEffect(() => {
+    void search(0)
+  }, [search])
+
+  const loaded = selected.filter((id) => byId.has(id)).length
+  const missing = byId.size === 0 && selected.length > 0 ? 0 : selected.length - loaded
+  const toggle = (d: StoreDesignItem) => {
+    if (selected.includes(d.id)) setIds(selected.filter((x) => x !== d.id))
+    else if (selected.length < MAX_FEATURED) {
+      setById((prev) => new Map(prev).set(d.id, d))
+      setIds([...selected, d.id])
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -351,21 +386,74 @@ function ManualPicker({
             Elige los diseños
           </p>
           <p className="text-xs text-neutral-500">
-            Solo aparecen los diseños publicados en esta tienda. Los nuevos se
-            agregan al final de la lista.
+            Busca entre los diseños publicados en esta tienda (nombre, código
+            o colección). Los nuevos se agregan al final de la lista.
           </p>
         </div>
-        <CatalogPicker
-          items={items}
-          selectedIds={selected.filter((id) => byId.has(id))}
-          onChange={(ids) => {
-            // Conserva el orden actual y agrega los nuevos al final.
-            const keep = selected.filter((id) => ids.includes(id) || !byId.has(id))
-            const added = ids.filter((id) => !selected.includes(id))
-            setIds([...keep, ...added])
-          }}
-          emptyMessage="La tienda aún no publica diseños. Publícalos en la sección «Diseños»."
+        <Input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Buscar diseños publicados…"
+          aria-label="Buscar diseños publicados"
         />
+        {results.length === 0 && !loading ? (
+          <p className="py-4 text-center text-sm text-neutral-500">
+            {debounced
+              ? "Ningún diseño publicado coincide con la búsqueda."
+              : "La tienda aún no publica diseños. Publícalos en la sección «Diseños»."}
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {results.map((d) => {
+              const on = selected.includes(d.id)
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={!on && selected.length >= MAX_FEATURED}
+                  onClick={() => toggle(d)}
+                  className={cn(
+                    "flex items-center gap-2 rounded-lg border p-1.5 text-left transition-colors disabled:opacity-50",
+                    on ? "border-neutral-900 bg-neutral-50" : "hover:border-neutral-300"
+                  )}
+                >
+                  {d.coverImageUrl ? (
+                    <img src={d.coverImageUrl} alt="" loading="lazy" className="size-10 shrink-0 rounded-md object-cover" />
+                  ) : (
+                    <div className="size-10 shrink-0 rounded-md bg-neutral-100" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm">{d.name}</span>
+                    <span className="block truncate text-xs text-neutral-500">
+                      {d.productName}
+                      {d.code ? ` · #${d.code}` : ""}
+                    </span>
+                  </span>
+                  {on ? (
+                    <Minus className="size-4 shrink-0 text-neutral-500" />
+                  ) : (
+                    <Plus className="size-4 shrink-0 text-neutral-500" />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {results.length < total && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={loading}
+            onClick={() => void search(results.length)}
+            className="self-center"
+          >
+            {loading && <Loader2 className="size-4 animate-spin" />}
+            Ver más ({total - results.length})
+          </Button>
+        )}
         {selected.length >= MAX_FEATURED && (
           <p className="text-xs text-neutral-500">Máximo {MAX_FEATURED} diseños.</p>
         )}
@@ -553,7 +641,7 @@ export function FeaturedFields({
   section: FeaturedSection
   onChange: (s: FeaturedSection) => void
 }) {
-  const { fits, storeProducts, storeDesigns } = useStoreCatalog()
+  const { fits, storeProducts } = useStoreCatalog()
   const set = (patch: Partial<FeaturedSection>) =>
     onChange({ ...section, ...patch })
 
@@ -678,7 +766,7 @@ export function FeaturedFields({
           title="Elige y ordena los diseños"
           description="Marca los diseños que quieres mostrar. Después arrástralos para definir en qué orden aparecen."
         >
-          <ManualPicker section={section} onChange={onChange} designs={storeDesigns} />
+          <ManualPicker section={section} onChange={onChange} />
         </Step>
       )}
 

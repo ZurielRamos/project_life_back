@@ -4,6 +4,8 @@ import {
   Entity,
   Index,
   JoinColumn,
+  JoinTable,
+  ManyToMany,
   ManyToOne,
   OneToMany,
   OneToOne,
@@ -11,6 +13,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Product } from '../../products/entities/product.entity';
+import { Collection } from '../collections/collection.entity';
 import { DesignPlacement } from './design-placement.entity';
 import { DesignRender } from './design-render.entity';
 import { DesignSeo } from './design-seo.entity';
@@ -92,6 +95,15 @@ export class Design {
     orphanedRowAction: 'delete',
   })
   renders: DesignRender[];
+
+  /** Colecciones temáticas (asignadas por IA o a mano). */
+  @ManyToMany(() => Collection)
+  @JoinTable({
+    name: 'design_collections',
+    joinColumn: { name: 'design_id', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'collection_id', referencedColumnName: 'id' },
+  })
+  collections: Collection[];
 
   /** Contenido SEO generado por IA (1:1, opcional hasta generarlo). */
   @OneToOne(() => DesignSeo, (seo) => seo.design)

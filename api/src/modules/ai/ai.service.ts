@@ -2,10 +2,32 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Agent, fetch } from 'undici';
+
+/**
+ * Conexión persistente con OpenRouter. El fetch de Node cierra la conexión
+ * tras ~4 s sin uso y cada búsqueda nueva pagaba de nuevo TCP+TLS
+ * (~150 ms medidos: ~330 ms con conexión viva frente a ~500 ms sin ella).
+ */
+const openRouterAgent = new Agent({
+  keepAliveTimeout: 60_000,
+  keepAliveMaxTimeout: 10 * 60_000,
+  connections: 16,
+});
+/** Aviso ligero para que la conexión no se cierre entre búsquedas. */
+const KEEP_WARM_MS = 45_000;
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+
+/**
+ * Modelo de texto/visión por defecto (OPENROUTER_TEXT_MODEL lo cambia).
+ * google/gemini-2.5-flash fue retirado de OpenRouter (404).
+ */
+const DEFAULT_TEXT_MODEL = 'google/gemini-3.8-flash';
 
 /** Contexto para generar el SEO de un diseño. */
 export interface SeoGenerationInput {
@@ -32,10 +54,29 @@ export interface GeneratedSeo {
 }
 
 @Injectable()
-export class AiService {
+export class AiService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AiService.name);
+  private keepWarm: NodeJS.Timeout | null = null;
 
   constructor(private readonly configService: ConfigService) {}
+
+  onModuleInit(): void {
+    if (!this.configService.get<string>('OPENROUTER_API_KEY')) return;
+    const ping = () =>
+      fetch(`${OPENROUTER_BASE}/key`, {
+        headers: { Authorization: `Bearer ${this.apiKey}` },
+        dispatcher: openRouterAgent,
+      })
+        .then((r) => r.body?.cancel())
+        .catch(() => undefined);
+    void ping(); // abre la conexión antes de la primera búsqueda
+    this.keepWarm = setInterval(ping, KEEP_WARM_MS);
+    this.keepWarm.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.keepWarm) clearInterval(this.keepWarm);
+  }
 
   private get apiKey(): string {
     const key = this.configService.get<string>('OPENROUTER_API_KEY');
@@ -54,7 +95,7 @@ export class AiService {
   async generateSeo(input: SeoGenerationInput): Promise<GeneratedSeo> {
     const model =
       this.configService.get<string>('OPENROUTER_TEXT_MODEL') ??
-      'google/gemini-2.5-flash';
+      DEFAULT_TEXT_MODEL;
 
     const system =
       'Eres un experto en e-commerce y SEO para una tienda de ropa. ' +
@@ -134,7 +175,7 @@ export class AiService {
   }): Promise<string[]> {
     const model =
       this.configService.get<string>('OPENROUTER_TEXT_MODEL') ??
-      'google/gemini-2.5-flash';
+      DEFAULT_TEXT_MODEL;
     const list = input.colors
       .map(
         (c) =>
@@ -175,6 +216,60 @@ export class AiService {
       : [];
   }
 
+  /**
+   * Elige 1-3 colecciones temáticas para un diseño. Prefiere las existentes
+   * y solo propone nuevas si ninguna encaja. Devuelve nombres (el llamador
+   * los normaliza y crea las que falten).
+   */
+  async suggestCollections(input: {
+    title: string;
+    description: string;
+    keywords: string[];
+    productName: string;
+    existing: string[];
+  }): Promise<string[]> {
+    const model =
+      this.configService.get<string>('OPENROUTER_TEXT_MODEL') ??
+      DEFAULT_TEXT_MODEL;
+    const instructions = [
+      'Clasifica este diseño estampado en colecciones temáticas para una tienda de ropa.',
+      `Prenda: ${input.productName}`,
+      `Título: ${input.title}`,
+      `Descripción: ${input.description.slice(0, 1200)}`,
+      `Palabras clave: ${input.keywords.join(', ')}`,
+      '',
+      'Colecciones existentes (úsalas si encajan, con el nombre EXACTO):',
+      input.existing.length ? input.existing.join(' | ') : '(ninguna todavía)',
+      '',
+      'Reglas:',
+      '- Devuelve de 1 a 3 colecciones, de la más a la menos relevante.',
+      '- Prefiere SIEMPRE una existente. Crea una nueva solo si ninguna encaja.',
+      '- Las nuevas deben ser temas amplios y reutilizables (franquicia, universo, temática o estilo), p. ej. "Star Wars", "Superhéroes", "Mascotas", "Anime", "Mitología", "Frases", "Naturaleza". Nunca el nombre del diseño ni de la prenda.',
+      '- Nombres cortos (1-3 palabras), en español salvo nombres propios.',
+      'Responde SOLO con JSON: {"collections": ["...", "..."]}',
+    ].join('\n');
+    const raw = await this.chatCompletion({
+      model,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Eres un curador de catálogo de e-commerce. Respondes ÚNICAMENTE con JSON válido.',
+        },
+        { role: 'user', content: instructions },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.2,
+    });
+    const parsed = this.parseJson(raw);
+    return Array.isArray(parsed.collections)
+      ? parsed.collections
+          .map((c: unknown) => String(c).trim())
+          .filter(Boolean)
+          .slice(0, 3)
+      : [];
+  }
+
   /** Genera el embedding (1536 dims) de un texto. */
   async embed(text: string): Promise<number[]> {
     const model =
@@ -188,6 +283,7 @@ export class AiService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ model, input: text }),
+      dispatcher: openRouterAgent,
     });
 
     if (!response.ok) {
@@ -219,6 +315,7 @@ export class AiService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      dispatcher: openRouterAgent,
     });
 
     if (!response.ok) {

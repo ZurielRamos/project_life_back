@@ -5,6 +5,7 @@ import { DesignsModule } from '../designs/designs.module';
 import { Design } from '../designs/entities/design.entity';
 import { SettingsModule } from '../settings/settings.module';
 import { StoresModule } from '../stores/stores.module';
+import { SearchModule } from '../search/search.module';
 import { CustomDesignController } from './custom-design.controller';
 import { StorefrontController } from './storefront.controller';
 import { StorefrontService } from './storefront.service';
@@ -16,6 +17,7 @@ import { StorefrontService } from './storefront.service';
     CustomersModule,
     SettingsModule,
     StoresModule,
+    SearchModule,
   ],
   controllers: [StorefrontController, CustomDesignController],
   providers: [StorefrontService],

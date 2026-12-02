@@ -18,6 +18,15 @@ import { SetPrimaryDomainDto } from './dto/set-primary-domain.dto';
 import { CreateStoreDto } from './dto/create-store.dto';
 import { UpdateStoreDto } from './dto/update-store.dto';
 import { UploadStoreAssetDto } from './dto/upload-store-asset.dto';
+import {
+  BulkStoreDesignsDto,
+  ListStoreDesignsDto,
+} from './dto/store-designs.dto';
+import { StoreDesignsService } from './store-designs.service';
+import {
+  SearchInsightsService,
+  type SearchInsights,
+} from '../search/search-insights.service';
 import { StoreDomainsService } from './store-domains.service';
 import { StoresService, type StoreView } from './stores.service';
 
@@ -26,6 +35,8 @@ export class StoresController {
   constructor(
     private readonly storesService: StoresService,
     private readonly domainsService: StoreDomainsService,
+    private readonly storeDesigns: StoreDesignsService,
+    private readonly insightsService: SearchInsightsService,
   ) {}
 
   @Post()
@@ -70,6 +81,39 @@ export class StoresController {
     @Body() dto: UpdateStoreDto,
   ): Promise<StoreView> {
     return this.storesService.update(id, dto);
+  }
+
+  // --- Diseños de la tienda (a escala: paginado + acciones en bloque) ---
+
+  /** Diseños listos de los productos de la tienda, con su estado aquí. */
+  @Get(':id/designs')
+  @RequirePermissions(Permissions.StoresRead)
+  listDesigns(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: ListStoreDesignsDto,
+  ) {
+    return this.storeDesigns.list(id, query);
+  }
+
+  /** Publica u oculta diseños (selección o filtro completo). */
+  @Post(':id/designs/bulk')
+  @RequirePermissions(Permissions.StoresUpdate)
+  bulkDesigns(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: BulkStoreDesignsDto,
+  ): Promise<{ affected: number }> {
+    return this.storeDesigns.bulk(id, dto);
+  }
+
+  /** Métricas del buscador: más buscadas, sin resultados y clics. */
+  @Get(':id/search-insights')
+  @RequirePermissions(Permissions.StoresRead)
+  searchInsights(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('days') days?: string,
+  ): Promise<SearchInsights> {
+    const n = Math.min(365, Math.max(1, Number(days) || 30));
+    return this.insightsService.insights(id, n);
   }
 
   // --- Dominios personalizados ---

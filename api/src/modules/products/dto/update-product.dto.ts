@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -50,6 +51,20 @@ export class UpdateProductDto {
   @IsString()
   @MaxLength(1000)
   careInstructions?: string;
+  /** Tiempo de fabricación mínimo en días; `null` lo limpia. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  leadTimeMinDays?: number | null;
+  /** Tiempo de fabricación máximo en días; `null` lo limpia. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  leadTimeMaxDays?: number | null;
 
   /**
    * Clave de un ajuste existente (ver /fit-categories/fits). Se valida

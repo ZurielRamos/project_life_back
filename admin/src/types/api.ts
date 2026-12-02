@@ -243,6 +243,8 @@ export interface ProductSize {
   priceCents: number | null
   /** Medidas por dimensión (claves = sizeChartColumns). */
   measurements: Record<string, number>
+  /** Talla predefinida (seleccionada por defecto; su precio es el de la oferta). */
+  isDefault: boolean
   position: number
 }
 
@@ -298,6 +300,9 @@ export interface Product {
   category: string | null
   composition: string | null
   careInstructions: string | null
+  /** Tiempo de fabricación sobre pedido (días). */
+  leadTimeMinDays: number | null
+  leadTimeMaxDays: number | null
   fit: ProductFit | null
   /** Categoría del ajuste (pertenece a `fit`). */
   fitCategoryId: string | null
@@ -343,6 +348,9 @@ export interface UpdateProductPayload {
   category?: string
   composition?: string
   careInstructions?: string
+  /** Días de fabricación; `null` los limpia. */
+  leadTimeMinDays?: number | null
+  leadTimeMaxDays?: number | null
   fit?: ProductFit
   /** Categoría del ajuste; `null` la limpia. */
   fitCategoryId?: string | null
@@ -361,6 +369,7 @@ export interface ProductSizeInput {
   /** Precio por talla en centavos (opcional; null/omitido = precio base). */
   priceCents?: number | null
   measurements?: Record<string, number>
+  isDefault?: boolean
 }
 
 export interface SetSizesPayload {
@@ -514,7 +523,11 @@ export interface DesignRender {
 export interface DesignSummary {
   id: string
   name: string
+  /** Código público de 6 dígitos. */
+  code: string | null
   status: DesignStatus
+  hasCopyright: boolean
+  collections: CollectionRef[]
   /** Producto base del diseño. */
   productId: string
   productName: string | null
@@ -522,6 +535,8 @@ export interface DesignSummary {
   coverImageUrl: string | null
   /** true si el diseño tiene algún SVG editable. */
   editable: boolean
+  /** Sin SEO no se publica en las tiendas (se reintenta solo). */
+  hasSeo?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -546,6 +561,8 @@ export interface Design {
   renders?: DesignRender[]
   /** Contenido SEO generado por IA (si ya se generó). */
   seo?: DesignSeoView | null
+  /** Colecciones temáticas (IA o manual). */
+  collections?: CollectionRef[]
   createdAt: string
   updatedAt: string
 }
@@ -746,6 +763,8 @@ interface StoreBase {
   isActive: boolean
   /** Muestra «Crea tu propia camiseta» en la ficha de producto. */
   customDesignerEnabled: boolean
+  /** Oculta en esta tienda los diseños con copyright. */
+  hideCopyrighted?: boolean
   title: string | null
   tagline: string | null
   description: string | null
@@ -805,6 +824,7 @@ export interface UpdateStorePayload {
   name?: string
   slug?: string
   isActive?: boolean
+  hideCopyrighted?: boolean
   title?: string
   tagline?: string
   description?: string
@@ -862,6 +882,31 @@ export type HeaderLayout =
   | "logo-right"
   | "stacked"
 
+/** Destino de un botón de la barra inferior (móvil). */
+export type BottomNavItemType =
+  | "home"
+  | "shop"
+  | "search"
+  | "contact"
+  | "whatsapp"
+  | "account"
+  | "favorites"
+  | "link"
+
+export interface BottomNavItem {
+  type: BottomNavItemType
+  label: string
+  /** Solo para "link". */
+  url: string
+}
+
+/** Barra de navegación inferior (solo móvil; no en la ficha de producto). */
+export interface BottomNavConfig {
+  enabled: boolean
+  hideOnScroll: boolean
+  items: BottomNavItem[]
+}
+
 export interface HeaderConfig {
   navItems: SiteLink[]
   layout: HeaderLayout
@@ -870,6 +915,8 @@ export interface HeaderConfig {
   logoSize: "sm" | "md" | "lg"
   menuCase: "as-typed" | "uppercase"
   sticky: boolean
+  /** Si es fijo: se esconde al bajar y reaparece al subir. */
+  hideOnScroll?: boolean
   showSearch: boolean
   showFavorites: boolean
   showAccount: boolean
@@ -926,8 +973,7 @@ export interface SitePage {
 }
 
 export interface IntegrationsConfig {
-  googleAnalyticsId: string
-  metaPixelId: string
+  googleTagManagerId: string
   googleSiteVerification: string
 }
 
@@ -1055,6 +1101,7 @@ export type HomeSection =
 export interface SiteConfig {
   announcement: AnnouncementConfig
   header: HeaderConfig
+  bottomNav: BottomNavConfig
   footer: FooterConfig
   home: { sections: HomeSection[] }
   contact: ContactPageConfig
@@ -1264,4 +1311,72 @@ export interface RankedColor {
 export interface ColorOverride {
   order: string[]
   active: string[]
+}
+
+// ---------------------------------------------------------------------------
+// Colecciones y listados paginados de diseños
+// ---------------------------------------------------------------------------
+
+export interface CollectionRef {
+  id: string
+  name: string
+}
+
+export interface Collection extends CollectionRef {
+  slug: string
+  designCount: number
+}
+
+/** Filtros de diseños (listado general y diseños de una tienda). */
+export interface DesignFilters {
+  /** Solo estos diseños. */
+  ids?: string[]
+  q?: string
+  productId?: string
+  collectionId?: string
+  status?: DesignStatus
+  copyright?: "yes" | "no"
+  /** YYYY-MM-DD */
+  from?: string
+  to?: string
+  /** Solo en una tienda: publicados u ocultos. */
+  state?: "published" | "hidden"
+}
+
+export interface Page<T> {
+  items: T[]
+  total: number
+}
+
+/** Diseño en el listado de una tienda, con su estado de publicación. */
+export interface StoreDesignItem extends DesignSummary {
+  published: boolean
+  /** "all" = todos con excepciones; "picked" = solo los elegidos. */
+  mode: "all" | "picked"
+  /** Elegido, pero oculto porque la tienda oculta el copyright. */
+  copyrightBlocked: boolean
+}
+
+export interface StoreDesignsPage extends Page<StoreDesignItem> {
+  summary: { designs: number; published: number }
+}
+
+/** Métricas del buscador de una tienda. */
+export interface SearchInsights {
+  days: number
+  totals: { searches: number; zeroResults: number; withClick: number }
+  top: { query: string; searches: number; avgResults: number; clicks: number }[]
+  zero: { query: string; searches: number; lastAt: string }[]
+}
+
+/** Diseños más guardados en favoritos de una tienda. */
+export interface FavoriteInsights {
+  totalSaves: number
+  designs: {
+    id: string
+    name: string
+    code: string | null
+    coverImageUrl: string | null
+    saves: number
+  }[]
 }

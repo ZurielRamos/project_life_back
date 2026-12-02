@@ -1,4 +1,9 @@
 import {
+  Res,
+  Post,
+  HttpStatus,
+  HttpCode,
+  Body,
   BadRequestException,
   Controller,
   Get,
@@ -6,9 +11,12 @@ import {
   Param,
   Query,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Public } from '../auth/decorators/public.decorator';
+import { ServerTiming } from '../search/server-timing';
 import { ListStorefrontDesignsDto } from './dto/list-storefront-designs.dto';
 import { SearchStorefrontDesignsDto } from './dto/search-storefront-designs.dto';
+import { SearchClickDto } from './dto/search-click.dto';
 import { StoresService } from '../stores/stores.service';
 import {
   StorefrontListResult,
@@ -68,13 +76,31 @@ export class StorefrontController {
    * lenguaje natural. Embebe `q` y ordena por similitud coseno.
    */
   @Get('search')
-  search(
+  async search(
     @Query() query: SearchStorefrontDesignsDto,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<StorefrontListResult> {
-    return this.storefrontService.search(query);
+    const timing = new ServerTiming();
+    const t0 = performance.now();
+    const result = await this.storefrontService.search(query, timing);
+    timing.add('total', performance.now() - t0);
+    // Desglose por etapas (navegador: Red -> Timing).
+    res.setHeader('Server-Timing', timing.header());
+    return result;
   }
 
   /** Detalle de un producto por slug SEO. */
+  /** Clic en un resultado de búsqueda (mide la efectividad). */
+  @Post('search/click')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async searchClick(@Body() dto: SearchClickDto): Promise<void> {
+    await this.storefrontService.recordSearchClick(
+      dto.searchId,
+      dto.designId,
+      dto.position,
+    );
+  }
+
   @Get('designs/:slug')
   getBySlug(
     @Param('slug') slug: string,
